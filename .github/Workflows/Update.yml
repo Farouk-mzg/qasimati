@@ -1,0 +1,27 @@
+name: update
+on:
+  push:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 5 * * *"
+    - cron: "30 23 * * *"
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - run: python update.py
+        env:
+          FOOTBALL_KEY: ${{ secrets.FOOTBALL_KEY }}
+          ODDS_KEY: ${{ secrets.ODDS_KEY }}
+      - run: mkdir site && cp index.html data.json site/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
