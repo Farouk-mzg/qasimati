@@ -119,9 +119,21 @@ function analysis(m){return `<div class="an">${newsView(m.news)}<div><b>${m.h}</
 <div>المواجهات (${m.h} - ${m.a}): ${m.h2h.map(x=>`<bdi dir="rtl">${x[0]} - ${x[1]}</bdi>`).join('، ')||'ما تلاقاوش هذا الموسم'}</div>
 <table>${Object.keys(TH).map(k=>`<tr><td>${label(m,k)}</td><td>${pc(m.p[k])}</td><td class="${grade(m,k)}">${ICON[grade(m,k)]}</td></tr>`).join('')}</table></div>`}
 const done=m=>!!m.res;
+function why(m,k,g){
+ if(m.few)return 'ماتشات قليلة هذا الموسم، ما نقدرش نحكم';
+ const r=[],c=(l,f)=>l.filter(f).length,w=x=>x[0]>x[1],lo=x=>x[0]<x[1],sum=(l,i)=>l.reduce((s,x)=>s+x[i],0);
+ const home=()=>`${m.h} في داره: ربح ${c(m.hf,w)} وخسر ${c(m.hf,lo)} من آخر ${m.hf.length} (سجل ${sum(m.hf,0)}، استقبل ${sum(m.hf,1)})`;
+ const away=()=>`${m.a} برا: ربح ${c(m.af,w)} وخسر ${c(m.af,lo)} من آخر ${m.af.length} (سجل ${sum(m.af,0)}، استقبل ${sum(m.af,1)})`;
+ if(k==='GG')r.push(`${m.h} في داره سجلو في ${c(m.hf,x=>x[0]&&x[1])} من ${m.hf.length} ماتشات الفريقين`,`${m.a} برا في ${c(m.af,x=>x[0]&&x[1])} من ${m.af.length}`);
+ else r.push(home(),away());
+ if(gap(m,k)){const s=1/m.od['1']+1/m.od.X+1/m.od['2'],q=x=>1/m.od[x]/s;const mk={'1':q('1'),X:q('X'),'2':q('2'),'1X':q('1')+q('X'),'12':q('1')+q('2'),X2:q('X')+q('2')}[k];r.push(`الأودز معناها ${pc(mk)} برك، وأنا نحسب ${pc(m.p[k])}. الأودز تقدر تكون عارفة حاجة ما نشوفهاش`)}
+ if(m.news&&m.news.alert)r.push('كاين غياب مهم، شوف الأخبار');
+ if(CAP[k])r.push('هذا النوع غلطت فيه بزاف هذا الموسم');
+ if(g!=='ok'&&m.p[k]<TH[k])r.push(`النسبة ${pc(m.p[k])} أقل من ${pc(TH[k])} لي نطلبها`);
+ return r.join('. ')}
 function card(m){const[k,g]=best(m);return `<div class="card"><button class="head" data-a="open" data-id="${m.id}" aria-expanded="${open===m.id}"><div class="teams"><span>${m.h}</span>${done(m)?`<span class="score"><bdi dir="rtl">${m.res[0]} - ${m.res[1]}</bdi><small>خلاص</small></span>`:`<span class="mut">${m.time}</span>`}<span>${m.a}</span></div><div class="mut">${open===m.id?'▲ خبي التحليل':'▼ شوف التحليل'}</div></button>
 <div class="g">${['1','X','2'].map(x=>btn(m,x)).join('')}</div><div class="g">${['1X','12','X2'].map(x=>btn(m,x)).join('')}</div>${btn(m,'GG')}
-<div class="v ${g}">${ICON[g]}: ${g==='bad'?'ماكاش اختيار قوي':label(m,k)+' ('+pc(m.p[k])+')'}${m.news&&m.news.alert?' · 📰 كاين غياب':''}${gap(m,k)?' · الأودز ما يوافقش هاذ النسبة':''}</div>${open===m.id?analysis(m):''}</div>`}
+<div class="v ${g}">${ICON[g]}: ${g==='bad'?'ماكاش اختيار قوي':label(m,k)+' ('+pc(m.p[k])+')'}${m.news&&m.news.alert?' · 📰 كاين غياب':''}${gap(m,k)?' · الأودز ما يوافقش هاذ النسبة':''}</div><div class="mut">السبب: ${why(m,k,g)}.</div>${open===m.id?analysis(m):''}</div>`}
 function home(){const all=matches(off),list=all.filter(m=>league==='all'||m.lg===league);
  const d=new Date();d.setDate(d.getDate()+off);const name=off===0?'اليوم':off===1?'غدوة':off===-1?'البارح':d.toLocaleDateString('ar-DZ',{weekday:'long'});
  return `<div class="days"><button data-a="day" data-v="-1">▶ قبل</button><div><b>${name}</b><div class="mut">${d.toLocaleDateString('ar-DZ',{day:'numeric',month:'long',year:'numeric'})}</div></div><button data-a="day" data-v="1">بعد ◀</button></div>
