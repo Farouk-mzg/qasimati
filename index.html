@@ -76,15 +76,28 @@ function build(x){
  let w=0,d=0,l=0,gg=0;for(let i=0;i<11;i++)for(let j=0;j<11;j++){const p=P(lh,i)*P(la,j);i>j?w+=p:i===j?d+=p:l+=p;if(i&&j)gg+=p}
  const s=w+d+l,p={'1':w/s,'X':d/s,'2':l/s,GG:gg/s};p['1X']=p['1']+p.X;p['12']=p['1']+p['2'];p.X2=p.X+p['2'];
  const od={};if(x.od){['1','X','2'].forEach((k,i)=>od[k]=x.od[i]);[['1X','1','X'],['12','1','2'],['X2','X','2']].forEach(([k,a,b])=>od[k]=1/(1/od[a]+1/od[b]))}
- return{id:x.id,date:day(new Date(x.utc)),lg:x.lg,h:x.h,a:x.a,time:new Date(x.utc).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}),
+ return{news:x.news,id:x.id,date:day(new Date(x.utc)),lg:x.lg,h:x.h,a:x.a,time:new Date(x.utc).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}),
   hf,af,hOpp:hl.map(m=>m.a),aOpp:al.map(m=>m.h),h2h,p,od,few:hf.length<3||af.length<3,res:x.score,
   past:!!x.score||new Date(x.utc)<new Date()}}
 function label(m,k){return{'1':'فوز '+m.h,'X':'تعادل','2':'فوز '+m.a,'1X':'دابل شانص '+m.h,'12':m.h+' أو '+m.a,'X2':'دابل شانص '+m.a,GG:'تسجيل كلا الفريقين'}[k]}
 function gap(m,k){const o=m.od;if(!o[k]||!o['1'])return false;const s=1/o['1']+1/o.X+1/o['2'],q=x=>1/o[x]/s;
  const market={'1':q('1'),X:q('X'),'2':q('2'),'1X':q('1')+q('X'),'12':q('1')+q('2'),X2:q('X')+q('2')}[k];return m.p[k]-market>.15}
-function grade(m,k){const p=m.p[k],t=TH[k];let g=p>=t?'ok':p>=t-.07?'warn':'bad';if(m.few)g='bad';else if(g==='ok'&&gap(m,k))g='warn';return g}
+let REP=null,CAP={};
+const KN={'1':'فوز 1','2':'فوز 2','1X':'دابل شانص 1X','12':'1 أو 2',X2:'دابل شانص X2',GG:'تسجيل كلا الفريقين',X:'تعادل'};
+function review(){const st={},days={};Object.keys(TH).forEach(k=>st[k]={n:0,hit:0,p:0});
+ const list=DATA.filter(x=>x.score).map(x=>({x,m:build(x)})).filter(o=>!o.m.few);
+ list.forEach(({x,m})=>Object.keys(TH).forEach(k=>{if(m.p[k]>=TH[k]){const s=st[k];s.n++;s.p+=m.p[k];if(won(k,x.score))s.hit++}}));
+ CAP={};Object.keys(st).forEach(k=>{const s=st[k];if(s.n<30||s.hit/s.n<s.p/s.n-.06)CAP[k]=true});
+ list.forEach(({x,m})=>{const[k,g]=best(m);if(g!=='ok')return;const d=day(new Date(x.utc)),r=days[d]||(days[d]={utc:x.utc,l:[]});if(x.utc>r.utc)r.utc=x.utc;r.l.push({x,k,p:m.p[k],w:won(k,x.score)})});
+ REP={st,days:Object.values(days).sort((a,b)=>b.utc.localeCompare(a.utc)).slice(0,3)}}
+function reviewView(){if(!REP)return '<h2>محاسبة التطبيق</h2><div class="mut">جاري الحساب...</div>';
+ const mine=hist.flatMap(h=>h.picks).filter(p=>p.done),line=g=>{const l=mine.filter(p=>p.g===g);return l.length?`<div class="row"><span>لعبت وهو قال ${ICON[g]}</span><b>ربحت ${l.filter(p=>won(p.k,p.res)).length} من ${l.length}</b></div>`:''};
+ return `<h2>محاسبة التطبيق (هذا الموسم)</h2><div class="card sum">${Object.keys(TH).filter(k=>REP.st[k].n).map(k=>{const s=REP.st[k];return `<div class="row"><span>${KN[k]}</span><b class="${CAP[k]?'warn':'ok'}">${pc(s.hit/s.n)} من ${s.n}${CAP[k]?' · نحينا ✅':''}</b></div>`}).join('')}${line('ok')}${line('warn')}${line('bad')}</div>
+${REP.days.map(r=>`<h2>اقتراحات ${new Date(r.utc).toLocaleDateString('ar-DZ',{day:'numeric',month:'long'})}: صاب ${r.l.filter(o=>o.w).length} من ${r.l.length}</h2><div class="card">${r.l.map(o=>`<div>${o.w?'✅':'❌'} ${label(o.x,o.k)} <span class="mut">${o.x.h} <bdi dir="rtl">${o.x.score[0]} - ${o.x.score[1]}</bdi> ${o.x.a}</span></div>`).join('')}</div>`).join('')}`}
+function grade(m,k){const p=m.p[k],t=TH[k];let g=p>=t?'ok':p>=t-.07?'warn':'bad';if(g==='ok'&&CAP[k])g='warn';if(g==='ok'&&m.news&&m.news.alert)g='warn';if(m.few)g='bad';else if(g==='ok'&&gap(m,k))g='warn';return g}
 const ICON={ok:'✅ العب',warn:'⚠️ بحذر',bad:'❌ تجنب'};
-function best(m){for(const set of [['1','2'],['GG'],['1X','X2','12']]){const k=set.sort((a,b)=>m.p[b]-m.p[a])[0];if(m.p[k]>=TH[k])return[k,grade(m,k)]}
+function best(m){const green=Object.keys(TH).filter(k=>grade(m,k)==='ok');
+ if(green.length){const o=[['1','2'],['GG'],['1X','X2','12']].map(set=>set.filter(k=>green.includes(k)).sort((a,b)=>m.p[b]-m.p[a])[0]).find(Boolean);return[o,'ok']}for(const set of [['1','2'],['GG'],['1X','X2','12']]){const k=set.sort((a,b)=>m.p[b]-m.p[a])[0];if(m.p[k]>=TH[k])return[k,grade(m,k)]}
  const k=Object.keys(TH).sort((a,b)=>(m.p[b]-TH[b])-(m.p[a]-TH[a]))[0];return[k,grade(m,k)]}
 function won(k,[h,a]){return{'1':h>a,'X':h===a,'2':h<a,'1X':h>=a,'12':h!==a,'X2':h<=a,GG:h>0&&a>0}[k]}
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem('qs-'+k))??d}catch(e){return d}};
@@ -99,13 +112,16 @@ function form(list){return list.map(([f,a])=>`<span class="f ${f>a?'ok':f<a?'bad
 function goals(l){return l.reduce((s,m)=>s+m[0],0)+' سجل، '+l.reduce((s,m)=>s+m[1],0)+' استقبل'}
 function last(m,team,list,home){const opp=home?m.hOpp:m.aOpp;
  return `<table class="last">${list.map(([f,a],i)=>`<tr><td>${home?`<b>${team}</b>`:opp[i]}</td><td class="sc"><bdi dir="rtl">${home?f:a} - ${home?a:f}</bdi></td><td>${home?opp[i]:`<b>${team}</b>`}</td><td>${form([[f,a]])}</td></tr>`).join('')}</table>`}
-function analysis(m){return `<div class="an"><div><b>${m.h}</b> آخر 5 في داره: ${form(m.hf)} (${goals(m.hf)})</div>${last(m,m.h,m.hf,true)}<div><b>${m.a}</b> آخر 5 برا: ${form(m.af)} (${goals(m.af)})</div>${last(m,m.a,m.af,false)}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+function newsView(n){if(!n)return '<div class="mut">📰 مازال ما كاش أخبار لهذا الماتش.</div>';
+ return `<div><b>📰 الأخبار</b> <span class="mut">${new Date(n.at).toLocaleString('ar-DZ')}</span><div style="white-space:pre-line">${esc(n.text)}</div><div>${n.src.filter(s=>/^https:/.test(s.u)).map(s=>`<a href="${esc(s.u)}" target="_blank" rel="noopener" style="color:var(--mut);margin-inline-end:8px">${esc(s.t)}</a>`).join('')}</div><div>${(n.q||[]).map(q=>`<a href="https://www.google.com/search?q=${encodeURIComponent(q)}" target="_blank" rel="noopener" style="color:var(--sel);margin-inline-end:8px">${esc(q)}</a>`).join('')}</div></div>`}
+function analysis(m){return `<div class="an">${newsView(m.news)}<div><b>${m.h}</b> آخر 5 في داره: ${form(m.hf)} (${goals(m.hf)})</div>${last(m,m.h,m.hf,true)}<div><b>${m.a}</b> آخر 5 برا: ${form(m.af)} (${goals(m.af)})</div>${last(m,m.a,m.af,false)}
 <div>المواجهات (${m.h} - ${m.a}): ${m.h2h.map(x=>`<bdi dir="rtl">${x[0]} - ${x[1]}</bdi>`).join('، ')||'ما تلاقاوش هذا الموسم'}</div>
 <table>${Object.keys(TH).map(k=>`<tr><td>${label(m,k)}</td><td>${pc(m.p[k])}</td><td class="${grade(m,k)}">${ICON[grade(m,k)]}</td></tr>`).join('')}</table></div>`}
 const done=m=>!!m.res;
 function card(m){const[k,g]=best(m);return `<div class="card"><button class="head" data-a="open" data-id="${m.id}" aria-expanded="${open===m.id}"><div class="teams"><span>${m.h}</span>${done(m)?`<span class="score"><bdi dir="rtl">${m.res[0]} - ${m.res[1]}</bdi><small>خلاص</small></span>`:`<span class="mut">${m.time}</span>`}<span>${m.a}</span></div><div class="mut">${open===m.id?'▲ خبي التحليل':'▼ شوف التحليل'}</div></button>
 <div class="g">${['1','X','2'].map(x=>btn(m,x)).join('')}</div><div class="g">${['1X','12','X2'].map(x=>btn(m,x)).join('')}</div>${btn(m,'GG')}
-<div class="v ${g}">${ICON[g]}: ${g==='bad'?'ماكاش اختيار قوي':label(m,k)+' ('+pc(m.p[k])+')'}${gap(m,k)?' · الأودز ما يوافقش هاذ النسبة':''}</div>${open===m.id?analysis(m):''}</div>`}
+<div class="v ${g}">${ICON[g]}: ${g==='bad'?'ماكاش اختيار قوي':label(m,k)+' ('+pc(m.p[k])+')'}${m.news&&m.news.alert?' · 📰 كاين غياب':''}${gap(m,k)?' · الأودز ما يوافقش هاذ النسبة':''}</div>${open===m.id?analysis(m):''}</div>`}
 function home(){const all=matches(off),list=all.filter(m=>league==='all'||m.lg===league);
  const d=new Date();d.setDate(d.getDate()+off);const name=off===0?'اليوم':off===1?'غدوة':off===-1?'البارح':d.toLocaleDateString('ar-DZ',{weekday:'long'});
  return `<div class="days"><button data-a="day" data-v="-1">▶ قبل</button><div><b>${name}</b><div class="mut">${d.toLocaleDateString('ar-DZ',{day:'numeric',month:'long',year:'numeric'})}</div></div><button data-a="day" data-v="1">بعد ◀</button></div>
@@ -123,7 +139,8 @@ function slipView(){if(!slip.length)return `<div class="empty">${msg||'القس�
 <button class="go" data-a="confirm">أكد القسيمة</button></div>`}
 function gain(v){const t=totals();return t.gg||!t.hasOdd?'غير معروف':Math.round(v*t.odd)+' دج'}
 function status(h){const r=h.picks.map(s=>s.done?won(s.k,s.res):null);return r.includes(false)?'lost':r.includes(null)?'wait':'won'}
-function histView(){const w=hist.filter(h=>status(h)==='won').length,l=hist.filter(h=>status(h)==='lost').length,sp=spent();
+function histView(){return reviewView()+myHist()}
+function myHist(){const w=hist.filter(h=>status(h)==='won').length,l=hist.filter(h=>status(h)==='lost').length,sp=spent();
  return `<h2>السجل</h2><div class="card sum"><div class="row"><span>ربحت / خسرت</span><b>${w} / ${l}</b></div><div class="row"><span>لعبت هذا الشهر</span><b>${sp} دج</b></div>
 <div class="row"><label for="budget">ميزانية الشهر (دج)</label><input id="budget" type="number" min="0" value="${budget||''}"></div>
 ${budget&&sp>=budget*.8?`<div class="${sp>budget?'bad':'warn'}">${sp>budget?'فتّ الميزانية تاعك.':'قربت تكمل الميزانية.'}</div>`:''}
@@ -143,6 +160,7 @@ document.addEventListener('change',e=>{if(e.target.id==='budget'){budget=Math.ma
 render();
 fetch('data.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>{DATA=j.matches;
  hist.forEach(h=>h.picks.forEach(p=>{const m=DATA.find(x=>x.id===p.id);if(m&&m.score){p.res=m.score;p.done=true}}));save('hist',hist);
+ setTimeout(()=>{review();Object.keys(cache).forEach(k=>delete cache[k]);render()},50);
  document.getElementById('upd').textContent='آخر تحديث: '+new Date(j.updated).toLocaleString('ar-DZ');render()})
 .catch(()=>{document.getElementById('upd').textContent='ما قدرتش نجيب المعلومات. عاود من بعد.'});
 </script>
