@@ -13,9 +13,10 @@ def get(url, headers=None):
             with urllib.request.urlopen(req, timeout=30) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
-            if e.code != 429 or attempt == 3:
+            print("HTTP", e.code, e.read().decode("utf-8", "replace")[:300] if e.fp else "")
+            if e.code not in (400, 429, 500, 502, 503) or attempt == 3:
                 raise
-            print("too many requests, waiting 65s")
+            print("waiting 65s then retrying")
             time.sleep(65)
 
 def norm(name):
@@ -49,8 +50,13 @@ def main():
     odds_key = os.environ.get("ODDS_KEY")
     out = []
     for code, sport in LEAGUES.items():
-        data = get(f"https://api.football-data.org/v4/competitions/{code}/matches",
-                   {"X-Auth-Token": token})
+        try:
+            data = get(f"https://api.football-data.org/v4/competitions/{code}/matches",
+                       {"X-Auth-Token": token})
+        except urllib.error.HTTPError as e:
+            print(f"::warning::{code} failed with HTTP {e.code}")
+            time.sleep(7)
+            continue
         matches = []
         for x in data["matches"]:
             h, a, ft = x["homeTeam"], x["awayTeam"], x["score"]["fullTime"]
@@ -72,6 +78,8 @@ def main():
         out += matches
         print(code, len(matches))
         time.sleep(7)  # football-data free limit: 10 requests per minute
+    if not out:
+        raise SystemExit("no matches from any league")
     with open("data.json", "w", encoding="utf-8") as f:
         json.dump({"updated": datetime.utcnow().isoformat() + "Z", "matches": out}, f, ensure_ascii=False)
 
