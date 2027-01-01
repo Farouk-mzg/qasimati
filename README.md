@@ -13,7 +13,7 @@
   وأخبار الإصابات من عناوين Google News يلخصها Gemini.
 - `model.py` فيه النموذج والتعلم. المتصفح يعرض برك (`index.html`)،
   ما يعاودش يحسب نموذج آخر.
-- GitHub Actions يشغل `update.py` كل 3 سوايع وينشر `index.html` + `data.json`
+- GitHub Actions يشغل `update.py` كل ساعة وينشر `index.html` + `data.json`
   على GitHub Pages. الحالة (سجل التنبؤات وقسائم التطبيق) تسافر داخل
   `data.json` نفسه: كل تشغيل يقرأ المنشور قبله ويكمل عليه.
 
