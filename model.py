@@ -7,7 +7,7 @@
 import math
 from datetime import datetime, timedelta, timezone
 
-MODEL_VERSION = "2.0"
+MODEL_VERSION = "2.1"
 MARKETS = ["1", "X", "2", "1X", "12", "X2", "GG"]
 # عتبات البداية برك؛ التعلم اليومي يبدلها. التعادل عتبتو 0.30 (كانت 0.60،
 # مستحيلة عملياً) لأن احتمال التعادل يدور عادة بين 0.22 و0.32.
@@ -16,9 +16,21 @@ BASE_THRESHOLDS = {"1": 0.55, "X": 0.30, "2": 0.55, "1X": 0.72,
 EDGE_MIN, EDGE_MAX = 0.02, 0.15      # حافة معقولة ضد السوق
 LEARN_DAYS = 20                      # نافذة التعلم
 DECAY_HALF_LIFE_DAYS = 7.0           # الأيام القريبة توزن أكثر
-APP_STAKE = 100                      # مبلغ افتراضي (دج) لقسيمة التطبيق
+APP_STAKE = 100                      # مبلغ افتراضي (دج) لميزانية التطبيق اليومية
 APP_BANKROLL_START = 10000
-MAX_APP_PICKS = 3
+# أرضية الأمان لكل سوق: الاختيار «السيف» لازم يفوتها بعد المعايرة،
+# ماشي غير العتبة المتحركة. الدابل شانص طبيعياً أعلى من الفوز/GG.
+# التعادل أرضيتو 0.45 ما توصلش عملياً: ما يدخلش قسائم التطبيق،
+# احتمالو (~0.30) ماشي «سيف» مهما كانت العتبة المتعلمة.
+SAFE_FLOORS = {"1": 0.60, "X": 0.45, "2": 0.60, "1X": 0.78,
+               "12": 0.78, "X2": 0.78, "GG": 0.62}
+# «آمن بزاف / واضح»: أرضية أعلى + إشارات مستقلة متفقة (شوف extra_safe)
+EXTRA_SAFE_FLOORS = {"1": 0.68, "X": 1.01, "2": 0.68, "1X": 0.85,
+                     "12": 0.82, "X2": 0.85, "GG": 0.68}
+MIN_SLIP_ODDS = 1.15   # أودز أقصر من هذا: مخاطرة بلا عائد يستاهل، يخرج من القسيمة
+# درجة Safe فوق الأرضية الصلبة؛ بين الأرضية وهذي = Safe-ish (للقسيمة الثالثة)
+SAFE_TIER_FLOORS = {"1": 0.64, "X": 0.45, "2": 0.64, "1X": 0.82,
+                    "12": 0.82, "X2": 0.82, "GG": 0.65}
 RHO = -0.08                          # تصحيح Dixon-Coles للنتائج القليلة
 
 
@@ -262,8 +274,28 @@ def learn(records, now):
                            "pred": round(g["pred"] / g["n"], 3),
                            "actual": round(g["hits"] / g["n"], 3),
                            "delta": round(delta(g), 3)}
+    xs = [r for r in recent if r.get("extra_safe")]
+    xs_g = _group_stats(xs, lambda r: "extra_safe", now).get("extra_safe")
+    extra_safe = ({"n": xs_g["raw_n"],
+                   "pred": round(xs_g["pred"] / xs_g["n"], 3),
+                   "actual": round(xs_g["hits"] / xs_g["n"], 3),
+                   "misses": sum(1 for r in xs if not r["hit"])}
+                  if xs_g and xs_g["n"] else {"n": 0, "pred": None,
+                                               "actual": None, "misses": 0})
+    tiers = {}
+    for tier in ("extra", "safe", "safeish"):
+        rows = [r for r in recent
+                if r.get("safety_tier") == tier
+                or (tier == "extra" and r.get("extra_safe")
+                    and not r.get("safety_tier"))]
+        g = _group_stats(rows, lambda r: tier, now).get(tier)
+        tiers[tier] = ({"n": g["raw_n"],
+                        "pred": round(g["pred"] / g["n"], 3),
+                        "actual": round(g["hits"] / g["n"], 3)}
+                       if g and g["n"] else {"n": 0, "pred": None,
+                                              "actual": None})
     return {"markets": markets, "leagues": leagues, "signals": signals,
-            "teams": teams,
+            "teams": teams, "extra_safe": extra_safe, "tiers": tiers,
             "suspended": suspended, "suspended_league_markets": suspended_lg,
             "window_days": LEARN_DAYS, "records": len(recent)}
 
@@ -343,67 +375,332 @@ def prune_log(log, now, keep_days=120):
 
 
 # ------------------------------------------------------- قسيمة التطبيق
-def choose_app_slip(candidates):
-    """candidates: اختيارات مرشحة فيها grade/edge/p_cal/match_id/market.
-    ترجع حتى 3 اختيارات، واحد من كل ماتش، ولا قائمة فارغة = ما نلعبش."""
-    ok = [c for c in candidates if c["grade"] == "ok"
-          and (c.get("edge") is None or edge_band_ok(c["edge"]))]
-    ok.sort(key=lambda c: (c["p_cal"] - c["threshold"])
-            + (c.get("edge") or 0), reverse=True)
-    picks, used = [], set()
-    for c in ok:
-        if c["match_id"] in used:
+def trap_reasons(c):
+    """فخ «المفضل الواضح»: حاجات تهبط الاختيار من آمن بزاف ولا تخرجو."""
+    sig = c.get("signals") or {}
+    out = []
+    if sig.get("news_alert") or "news_alert" in (c.get("reasons") or []):
+        out.append("كاين تنبيه غيابات")
+    edge = c.get("edge")
+    if edge is not None and edge < -0.02:
+        out.append("الأودز أقصر بزاف من الاحتمال، السوق ما يوافقش")
+    if edge is not None and edge > EDGE_MAX:
+        out.append("الحافة كبيرة بزاف، السوق يقدر يكون عارف حاجة")
+    backed_home = c["market"] in ("1", "1X")
+    backed_away = c["market"] in ("2", "X2")
+    cong = sig.get("cong_h") if backed_home else sig.get("cong_a") if backed_away else None
+    if cong is not None and cong >= 4:
+        out.append("ازدحام مباريات وخطر تدوير التشكيلة")
+    rest_own = sig.get("rest_h") if backed_home else sig.get("rest_a") if backed_away else None
+    rest_opp = sig.get("rest_a") if backed_home else sig.get("rest_h") if backed_away else None
+    if rest_own is not None and rest_opp is not None and rest_opp - rest_own >= 2:
+        out.append("الخصم مرتاح أكثر")
+    venue_diff = sig.get("venue_diff")
+    if venue_diff is not None and ((backed_home and venue_diff < -0.8)
+                                   or (backed_away and venue_diff > 0.8)):
+        out.append("أرقام الدار/برا ضدنا بقوة")
+    return out
+
+
+def is_safe(c):
+    """بار الأمان: درجة ok + أرضية السوق + حافة معقولة + أودز يستاهل +
+    ما كانش تنبيه غيابات. ما نعمروش قسيمة باختيارات ماشي آمنة."""
+    if c.get("grade") != "ok":
+        return False
+    if c["p_cal"] < SAFE_FLOORS[c["market"]]:
+        return False
+    if c["p_cal"] < c.get("threshold", 0):
+        return False
+    edge = c.get("edge")
+    if edge is not None and not edge_band_ok(edge):
+        return False
+    odds = c.get("odds")
+    if odds is not None and odds < MIN_SLIP_ODDS:
+        return False
+    sig = c.get("signals") or {}
+    if sig.get("news_alert") or "news_alert" in (c.get("reasons") or []):
+        return False
+    if "few_matches" in (c.get("reasons") or []) or "suspended" in (c.get("reasons") or []):
+        return False
+    return True
+
+
+def _alignment(c):
+    """إشارات مستقلة متفقة مع الاختيار + أسبابها بالعربية."""
+    sig = c.get("signals") or {}
+    market, reasons = c["market"], []
+    if edge_band_ok(c.get("edge")):
+        reasons.append("السوق موافق (حافة معقولة)")
+    if sig.get("form_strong"):
+        reasons.append("الفورمة في آخر 5 في جهتنا")
+    if sig.get("venue_strong"):
+        reasons.append("أرقام الدار/برا في جهتنا")
+    gap = c.get("ratings_gap")          # فرق الأهداف المتوقعة (مضيف - ضيف)
+    if gap is not None:
+        if market in ("1", "1X") and gap >= 0.7:
+            reasons.append("فرق القوة واضح في جهتنا")
+        elif market in ("2", "X2") and gap <= -0.7:
+            reasons.append("فرق القوة واضح في جهتنا")
+        elif market == "GG" and (c.get("xg_min") or 0) >= 1.15:
+            reasons.append("الفريقين يسجلو عادة (أهداف متوقعة عالية للزوج)")
+        elif market == "12" and abs(gap) >= 0.7:
+            reasons.append("فرق القوة واضح، التعادل ضعيف")
+    if market == "GG":
+        bh, ba = sig.get("btts_h"), sig.get("btts_a")
+        if bh is not None and ba is not None and bh >= 0.6 and ba >= 0.6:
+            reasons.append("الفريقين سجلو واستقبلو في أغلب آخر ماتشاتهم")
+    if sig.get("table_strong"):
+        reasons.append("الترتيب في جهتنا")
+    if sig.get("rest_adv"):
+        reasons.append("الراحة في جهتنا")
+    if sig.get("h2h_strong"):
+        reasons.append("المواجهات المباشرة في جهتنا")
+    return reasons
+
+
+def is_extra_safe(c):
+    """«آمن بزاف / واضح»: احتمال عالي + 3 إشارات مستقلة متفقة على الأقل
+    + ما كان حتى فخ. رقم واحد قوي وحدو ما يكفيش."""
+    if not is_safe(c) or c["p_cal"] < EXTRA_SAFE_FLOORS[c["market"]]:
+        return False
+    if trap_reasons(c):
+        return False
+    return len(_alignment(c)) >= 3
+
+
+def safety_score(c, learning=None):
+    """ترتيب الأمان: الاحتمال المعاير أولاً، وبونيس صغير للحافة وثقة
+    الإشارات المتعلمة والاتفاق، وعقوبة للفخاخ."""
+    score = c["p_cal"] + 0.15 * _clamp(c.get("edge") or 0, 0, EDGE_MAX)
+    score += 0.01 * min(len(_alignment(c)), 5)
+    if learning:
+        sig = c.get("signals") or {}
+        trust = sum(learning.get("signals", {}).get(name, {}).get("delta", 0)
+                    for name in SIGNAL_NAMES if sig.get(name))
+        score += 0.2 * _clamp(trust, -0.15, 0.15)
+    score -= 0.03 * len(trap_reasons(c))
+    return round(score, 4)
+
+
+def annotate_candidates(candidates, learning=None):
+    """يزيد safety/extra_safe/obvious_reasons/trap_reasons لكل مرشح."""
+    for c in candidates:
+        c["safe"] = is_safe(c)
+        c["extra_safe"] = is_extra_safe(c)
+        c["safety_tier"] = ("extra" if c["extra_safe"] else
+                            "safe" if c["safe"]
+                            and c["p_cal"] >= SAFE_TIER_FLOORS[c["market"]]
+                            and not trap_reasons(c) else
+                            "safeish" if c["safe"] else "risky")
+        c["obvious_reasons"] = _alignment(c) if c["extra_safe"] else []
+        c["trap_reasons"] = trap_reasons(c)
+        c["safety"] = safety_score(c, learning)
+    return candidates
+
+
+def _market_utility(c):
+    """اختيار السوق الأذكى لنفس الماتش: الأمان أولاً، بصح أودز يستاهل
+    يرجح كفة الفوز/GG على دابل شانص قصير بزاف."""
+    odds = c.get("odds")
+    bonus = 0.06 * _clamp(((odds or 1.45) - MIN_SLIP_ODDS) / 0.85, 0, 1)
+    return (1 if c.get("extra_safe") else 0) + c["safety"] + bonus
+
+
+def safe_picks(candidates, learning=None):
+    """أحسن اختيار آمن من كل ماتش، مرتب: آمن بزاف أولاً ثم الأمان."""
+    annotate_candidates(candidates, learning)
+    best = {}
+    for c in candidates:
+        if not c["safe"]:
             continue
-        picks.append(c)
-        used.add(c["match_id"])
-        if len(picks) == MAX_APP_PICKS:
-            break
-    return allocate_stakes([dict(p) for p in picks])
+        cur = best.get(c["match_id"])
+        if cur is None or _market_utility(c) > _market_utility(cur):
+            best[c["match_id"]] = c
+    return sorted(best.values(),
+                  key=lambda c: (c["extra_safe"], c["safety"]), reverse=True)
+
+
+SLIP_NAMES = {"extra": "قسيمة Extra Safe", "safe": "قسيمة Safe",
+              "third": "القسيمة الثالثة", "main": "القسيمة الأولى",
+              "second": "القسيمة الثانية", "core": "قسيمة الأمان"}
+TIER_NAMES = {"extra": "آمن بزاف", "safe": "آمن", "safeish": "أقل أماناً",
+              "risky": "مخاطر"}
+# سقوف الدرجات: الأولى حتى 7، الثانية حتى 8، الثالثة حتى 5، والمجموع ≤15
+TIER_CAPS = (7, 8, 5)
+MAX_DAY_PICKS = 15
+
+
+def _product(values):
+    out = 1.0
+    for v in values:
+        out *= v
+    return out
+
+
+def choose_app_slips(candidates, learning=None, matches_today=None):
+    """سلم الأمان: الأولى Extra Safe برك، الثانية Safe، والثالثة اختيارية
+    من اللي بقى فوق الأرضية الصلبة. تحت الأرضية = مخاطر، ما يدخل حتى
+    قسيمة مهما كبر النهار. الأحجام تتبع عرض النهار، ما نعمروش بالضعيف."""
+    ranked = safe_picks(candidates, learning)
+    q = len(ranked)
+    extra = [c for c in ranked if c["safety_tier"] == "extra"]
+    safe = [c for c in ranked if c["safety_tier"] == "safe"]
+    safeish = [c for c in ranked if c["safety_tier"] == "safeish"]
+    counts = {"extra": len(extra), "safe": len(safe),
+              "safeish": len(safeish)}
+    if q < 2:
+        why = (f"اليوم غير {q} اختيار فوق أرضية الأمان"
+               + (f" من {matches_today} ماتش" if matches_today else "")
+               + "، ما نلعبش — ما نهبطوش الأرضية.")
+        return {"safe_count": q, "extra_safe_count": len(extra),
+                "tier_counts": counts, "slips": [], "why": why}
+    pools = []
+    first = extra[:TIER_CAPS[0]]
+    if first:
+        pools.append(("extra", first))
+    rest = extra[TIER_CAPS[0]:] + safe
+    second = rest[:min(TIER_CAPS[1], MAX_DAY_PICKS - len(first))]
+    if second:
+        pools.append(("safe", second))
+    used = {c["match_id"] for _, pool in pools for c in pool}
+    leftover = [c for c in ranked if c["match_id"] not in used]
+    total = sum(len(pool) for _, pool in pools)
+    # الثالثة غير إذا بقاو 3+ فوق الأرضية بعد ما تعمرت الأولى والثانية
+    if len(leftover) >= 3 and total < MAX_DAY_PICKS:
+        pools.append(("third", leftover[:min(TIER_CAPS[2],
+                                              MAX_DAY_PICKS - total)]))
+    elif not pools:
+        # نهار فيه غير Safe-ish: قسيمة وحدة صغيرة مسماة بصراحة
+        pools.append(("third", safeish[:TIER_CAPS[2]]))
+    splits = {1: [APP_STAKE], 2: [60, APP_STAKE - 60],
+              3: [50, 35, APP_STAKE - 85]}[len(pools)]
+    slips = []
+    for (kind, pool), budget in zip(pools, splits):
+        picks = allocate_stakes([dict(p) for p in pool], budget)
+        slips.append({
+            "kind": kind, "name": SLIP_NAMES[kind], "stake": budget,
+            "status": "wait", "payout": None, "pnl": None,
+            "combined_odds": round(_product(
+                p.get("odds") or 1 / max(p["p_cal"], 0.05) for p in picks), 2),
+            "combined_p": round(_product(p["p_cal"] for p in picks), 4),
+            "picks": picks})
+    size_txt = "+".join(str(len(pool)) for _, pool in pools)
+    why = (f"اليوم {len(extra)} آمن بزاف، {len(safe)} آمن، "
+           f"{len(safeish)} أقل أماناً بصح فوق الأرضية"
+           + (f" من {matches_today} ماتش" if matches_today else "")
+           + f"، درنا {size_txt}. تحت الأرضية ما يدخل حتى اختيار.")
+    return {"safe_count": q, "extra_safe_count": len(extra),
+            "tier_counts": counts, "slips": slips, "why": why}
+
+
+def choose_app_slip(candidates, learning=None):
+    """توافق قديم: اختيارات القسيمة الأولى برك."""
+    result = choose_app_slips(candidates, learning)
+    return result["slips"][0]["picks"] if result["slips"] else []
+
+
+def _settle_one_slip(slip, by_id):
+    """يسوي قسيمة وحدة (جديدة ولا قديمة بنفس الشكل)."""
+    if not slip.get("picks"):
+        slip["status"] = "noplay"
+        slip["payout"] = 0
+        slip["pnl"] = 0
+        return
+    results = []
+    for pick in slip["picks"]:
+        m = by_id.get(pick["match_id"])
+        if m and m.get("score"):
+            pick["result"] = m["score"]
+            pick["hit"] = won(pick["market"], m["score"])
+        results.append(pick.get("hit"))
+    for pick in slip["picks"]:
+        if pick.get("hit") is not None and not pick.get("review"):
+            pick["review"] = make_review(pick)
+    if all(r is not None for r in results):
+        slip["status"] = "won" if all(results) else "lost"
+        if all(p.get("stake") for p in slip["picks"]):
+            slip["payout"] = round(sum(
+                p["stake"] * (p.get("odds") or 1 / max(p["p_cal"], 0.05))
+                for p in slip["picks"] if p["hit"]))
+        elif slip["status"] == "won":
+            mult = _product(p.get("odds") or 1 / max(p["p_cal"], 0.05)
+                            for p in slip["picks"])
+            slip["payout"] = round(slip["stake"] * mult)
+        else:
+            slip["payout"] = 0
+        slip["pnl"] = slip["payout"] - slip["stake"]
+    else:
+        slip["status"] = "wait"
+        slip["payout"] = None
+        slip["pnl"] = None
 
 
 def settle_app_slips(slips, matches):
-    """يسوي قسائم التطبيق ويحسب الرصيد الافتراضي. الربح بالأودز إذا كاين،
-    وإلا بالاحتمال العادل 1/p (يتسمى افتراضي في الواجهة)."""
+    """يسوي أيام التطبيق ويحسب الرصيد الافتراضي. يفهم الشكل القديم
+    (قسيمة وحدة في النهار) والجديد (زوج قسائم) معاً، والرصيد يتحرك
+    مرة في النهار كي تتسوى قسائم ذاك النهار كامل."""
     by_id = {m["id"]: m for m in matches}
     bankroll = APP_BANKROLL_START
     curve = []
-    for slip in sorted(slips, key=lambda s: s["date"]):
-        if slip["picks"]:
-            results = []
-            for pick in slip["picks"]:
-                m = by_id.get(pick["match_id"])
-                if m and m.get("score"):
-                    pick["result"] = m["score"]
-                    pick["hit"] = won(pick["market"], m["score"])
-                results.append(pick.get("hit"))
-            for pick in slip["picks"]:
-                if pick.get("hit") is not None and not pick.get("review"):
-                    pick["review"] = make_review(pick)
-            if all(r is not None for r in results):
-                slip["status"] = "won" if all(results) else "lost"
-                if all(p.get("stake") for p in slip["picks"]):
-                    slip["payout"] = round(sum(
-                        p["stake"] * (p.get("odds") or 1 / max(p["p_cal"], 0.05))
-                        for p in slip["picks"] if p["hit"]))
-                elif slip["status"] == "won":
-                    mult = 1.0
-                    for pick in slip["picks"]:
-                        mult *= pick.get("odds") or (1 / max(pick["p_cal"], 0.05))
-                    slip["payout"] = round(slip["stake"] * mult)
-                else:
-                    slip["payout"] = 0
-                slip["pnl"] = slip["payout"] - slip["stake"]
+    for day in sorted(slips, key=lambda s: s["date"]):
+        subs = day.get("slips")
+        if subs:
+            for sub in subs:
+                _settle_one_slip(sub, by_id)
+            # مزامنة النسخة المسطحة القديمة (picks) مع القسائم الفرعية
+            settled = {(p["match_id"], p["market"]): p
+                       for sub in subs for p in sub["picks"]}
+            for pick in day.get("picks") or []:
+                src = settled.get((pick["match_id"], pick["market"]))
+                if src:
+                    for key in ("hit", "result", "review"):
+                        if src.get(key) is not None:
+                            pick[key] = src[key]
+            if all(sub.get("pnl") is not None for sub in subs):
+                day["payout"] = sum(sub["payout"] for sub in subs)
+                day["pnl"] = sum(sub["pnl"] for sub in subs)
+                day["status"] = ("won" if all(s["status"] == "won" for s in subs)
+                                 else "lost" if any(s["status"] == "lost"
+                                                    for s in subs)
+                                 else subs[0]["status"])
             else:
-                slip["status"] = "wait"
-                slip["pnl"] = None
+                day["payout"] = None
+                day["pnl"] = None
+                day["status"] = "wait"
         else:
-            slip["status"] = "noplay"
-            slip["pnl"] = 0
-        if slip.get("pnl") is not None:
-            bankroll += slip["pnl"]
-            curve.append({"date": slip["date"], "bankroll": bankroll,
-                          "pnl": slip["pnl"]})
+            _settle_one_slip(day, by_id)   # شكل قديم: قسيمة وحدة
+        if day.get("pnl") is not None:
+            bankroll += day["pnl"]
+            curve.append({"date": day["date"], "bankroll": bankroll,
+                          "pnl": day["pnl"]})
     return bankroll, curve
+
+
+def slip_style_stats(slips):
+    """أي أسلوب يخدم خير: القسيمة الأولى/الثانية/نواة الأمان، والأحجام.
+    القسائم القديمة تتسجل كأسلوب «قديمة» باش ما تختلطش."""
+    groups = {}
+    for day in slips:
+        subs = day.get("slips") or ([{"kind": "old", "picks": day.get("picks") or [],
+                                      "stake": day.get("stake", APP_STAKE),
+                                      "pnl": day.get("pnl"),
+                                      "status": day.get("status")}]
+                                     if day.get("picks") else [])
+        for sub in subs:
+            if sub.get("pnl") is None or not sub.get("picks"):
+                continue
+            size = len(sub["picks"])
+            bucket = "≤4" if size <= 4 else "5-7" if size <= 7 else "8"
+            for key in (sub.get("kind", "old"), f"size:{bucket}"):
+                g = groups.setdefault(key, {"n": 0, "won": 0, "stake": 0,
+                                            "pnl": 0})
+                g["n"] += 1
+                g["won"] += 1 if sub.get("status") == "won" else 0
+                g["stake"] += sub.get("stake") or 0
+                g["pnl"] += sub["pnl"]
+    for g in groups.values():
+        g["roi"] = round(g["pnl"] / g["stake"], 3) if g["stake"] else None
+    return groups
 
 
 # ------------------------------------------------- محاكاة آخر 20 يوم
@@ -481,7 +778,7 @@ def walk_forward(matches, now, days=LEARN_DAYS):
     }
 
 
-def learning_sentences(learning, simulation):
+def learning_sentences(learning, simulation, style_stats=None):
     """جمل «واش تعلم اليوم» بأرقام حقيقية من حالة التعلم."""
     out = []
     names = {"1": "فوز المضيف", "X": "التعادل", "2": "فوز الضيف",
@@ -524,6 +821,40 @@ def learning_sentences(learning, simulation):
         direction = "نقلل من قيمتو" if s["actual"] > s["pred"] else "نبالغ في قيمتو"
         out.append(f"فريق {t}: كنت {direction} — توقعت {round(s['pred']*100)}% "
                    f"وصاب {round(s['actual']*100)}% من {s['n']}، عدلت تقديري ليه.")
+    xs = learning.get("extra_safe") or {}
+    if xs.get("n", 0) >= 5 and xs.get("pred") is not None:
+        out.append(
+            f"الآمن بزاف (الواضح): توقعت {round(xs['pred']*100)}% وصاب "
+            f"{round(xs['actual']*100)}% من {xs['n']} اختيار"
+            + (f"، وغلط {xs['misses']} — هذوك الغلطات يعلمو أكثر."
+               if xs.get("misses") else "، بلا غلطة لحد ذروك."))
+    tiers = learning.get("tiers") or {}
+    tier_names = {"extra": "آمن بزاف", "safe": "آمن",
+                  "safeish": "أقل أماناً"}
+    ready_tiers = [(k, v) for k, v in tiers.items()
+                   if v.get("n", 0) >= 5 and v.get("pred") is not None]
+    if len(ready_tiers) >= 2:
+        out.append("درجات الأمان: " + "؛ ".join(
+            f"{tier_names[k]} صاب {round(v['actual']*100)}% مقابل توقع "
+            f"{round(v['pred']*100)}% من {v['n']}"
+            for k, v in ready_tiers) + ".")
+    if style_stats:
+        names = {"extra": "قسيمة Extra Safe", "safe": "قسيمة Safe",
+                 "third": "القسيمة الثالثة",
+                 "main": "القسيمة الأولى", "second": "القسيمة الثانية",
+                 "core": "قسيمة الأمان", "size:≤4": "القسائم الصغيرة (≤4)",
+                 "size:5-7": "قسائم 5-7", "size:8": "قسائم 8"}
+        ready = [(k, g) for k, g in style_stats.items()
+                 if k in names and g["n"] >= 5 and g.get("roi") is not None]
+        if len(ready) >= 2:
+            best = max(ready, key=lambda kv: kv[1]["roi"])
+            worst = min(ready, key=lambda kv: kv[1]["roi"])
+            if best[0] != worst[0]:
+                out.append(
+                    f"أسلوب القسائم: {names[best[0]]} عائدها الافتراضي "
+                    f"{round(best[1]['roi']*100)}% من {best[1]['n']} قسيمة، "
+                    f"ضد {round(worst[1]['roi']*100)}% لـ{names[worst[0]]} "
+                    f"من {worst[1]['n']}.")
     if not out:
         out.append("مازال نجمع في النتائج: التعلم يبدا كي تتسوى التنبؤات المسجلة.")
     return out
@@ -726,6 +1057,8 @@ def context(matches, m, ratings, rest_h, rest_a, news_severity=0):
         "table_gap": gap, "streak_h": fh_all["streak"],
         "streak_a": fa_all["streak"], "news_severity": news_severity,
         "home_trend": round(home_trend, 3) if home_trend is not None else None,
+        "btts_h": fh_venue["s5"]["btts"], "btts_a": fa_venue["s5"]["btts"],
+        "gf_h": fh_venue["s5"]["gf"], "gf_a": fa_venue["s5"]["gf"],
     }
     display = {
         "home_venue": fh_venue, "away_venue": fa_venue,
@@ -760,9 +1093,11 @@ def allocate_stakes(picks, budget=APP_STAKE):
         p["tier"] = confidence_tier(p["p_cal"], p["threshold"], p.get("edge"))
     total = sum(weights)
     for p, w in zip(picks, weights):
-        p["stake"] = max(10, round(budget * w / total))
-    # نعدلو التقريب باش المجموع يبقى الميزانية بالضبط
-    picks[0]["stake"] += budget - sum(p["stake"] for p in picks)
+        p["stake"] = max(1, round(budget * w / total))
+    # نعدلو التقريب على أكبر مبلغ باش المجموع يبقى الميزانية بالضبط
+    biggest = max(picks, key=lambda p: p["stake"])
+    biggest["stake"] = max(1, biggest["stake"]
+                           + budget - sum(p["stake"] for p in picks))
     return picks
 
 
