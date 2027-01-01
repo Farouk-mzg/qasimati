@@ -143,26 +143,42 @@ class TestLearning(unittest.TestCase):
 
 
 class TestSlipRules(unittest.TestCase):
-    def cand(self, mid, market="1", p=0.7, edge=0.05, grade="ok"):
+    def cand(self, mid, market="1", p=0.75, edge=0.05, grade="ok",
+             odds=1.8, signals=None, threshold=0.55):
+        # افتراضياً اختيار آمن بزاف: إشارات متفقة + فرق قوة
+        if signals is None:
+            signals = {"form_strong": True, "venue_strong": True,
+                       "table_strong": True}
         return {"match_id": str(mid), "market": market, "lg": "PL", "h": "A",
                 "a": "B", "kickoff": (NOW + timedelta(hours=5)).isoformat(),
-                "p_cal": p, "p_raw": p, "odds": 1.8, "edge": edge,
-                "grade": grade, "threshold": 0.55, "reasons": [],
-                "signals": {}}
+                "p_cal": p, "p_raw": p, "odds": odds, "edge": edge,
+                "grade": grade, "threshold": threshold, "reasons": [],
+                "ratings_gap": 1.0, "xg_min": 1.3, "signals": signals}
+
+    def safe(self, mid):
+        return self.cand(mid, p=0.65, signals={})
+
+    def safeish(self, mid):
+        return self.cand(mid, p=0.61, signals={})
+
+    def risky(self, mid):
+        return self.cand(mid, p=0.58, signals={})
 
     def test_no_play_day(self):
         self.assertEqual(model.choose_app_slip(
             [self.cand(1, grade="warn"), self.cand(2, edge=0.30)]), [])
 
-    def test_same_match_excluded_and_max_three(self):
-        picks = model.choose_app_slip(
-            [self.cand(1), self.cand(1, "GG"), self.cand(2),
-             self.cand(3), self.cand(4)])
-        self.assertEqual(len(picks), 3)
-        self.assertEqual(len({p["match_id"] for p in picks}), 3)
+    def test_same_match_one_pick_only(self):
+        result = model.choose_app_slips(
+            [self.cand(1), self.cand(1, "GG", p=0.70, odds=None,
+                                         threshold=0.58),
+             self.cand(2), self.cand(3), self.cand(4)])
+        picks = [p for s in result["slips"] for p in s["picks"]]
+        self.assertEqual(len(picks), 4)
+        self.assertEqual(len({p["match_id"] for p in picks}), 4)
 
     def test_stakes_sum_to_budget_and_tiers(self):
-        picks = model.choose_app_slip([self.cand(1, p=0.8), self.cand(2, p=0.6)])
+        picks = model.choose_app_slip([self.cand(1, p=0.8), self.cand(2, p=0.7)])
         self.assertEqual(sum(p["stake"] for p in picks), model.APP_STAKE)
         self.assertTrue(all(p["tier"] for p in picks))
         self.assertGreaterEqual(picks[0]["stake"], picks[1]["stake"])
@@ -172,6 +188,167 @@ class TestSlipRules(unittest.TestCase):
         self.assertFalse(model.edge_band_ok(0.20))
         self.assertFalse(model.edge_band_ok(-0.01))
         self.assertFalse(model.edge_band_ok(None))
+
+
+class TestTierLadder(TestSlipRules):
+    def build(self, extra=0, safe=0, safeish=0, risky=0):
+        cands, mid = [], 0
+        for fn, n in ((self.cand, extra), (self.safe, safe),
+                      (self.safeish, safeish), (self.risky, risky)):
+            for _ in range(n):
+                mid += 1
+                cands.append(fn(mid))
+        return model.choose_app_slips(cands, matches_today=mid)
+
+    def sizes(self, result):
+        return [(s["kind"], len(s["picks"])) for s in result["slips"]]
+
+    def test_adaptive_sizes(self):
+        cases = [
+            ((3, 0, 0), [("extra", 3)]),          # نهار 3 ماتشات
+            ((0, 3, 0), [("safe", 3)]),
+            ((5, 0, 0), [("extra", 5)]),
+            ((3, 2, 0), [("extra", 3), ("safe", 2)]),
+            ((4, 3, 0), [("extra", 4), ("safe", 3)]),
+            ((7, 7, 0), [("extra", 7), ("safe", 7)]),
+            ((10, 10, 0), [("extra", 7), ("safe", 8)]),   # 20 ماتش: ماشي 20
+            ((3, 7, 10), [("extra", 3), ("safe", 7), ("third", 5)]),
+            ((0, 0, 5), [("third", 5)]),
+            ((2, 2, 2), [("extra", 2), ("safe", 2)]),     # بقاو 2: ما كانش ثالثة
+            ((7, 8, 5), [("extra", 7), ("safe", 8)]),     # المجموع سقفو 15
+            ((0, 1, 0), []),                               # ما نلعبش
+            ((0, 0, 0), []),
+        ]
+        for (e, s_, t), expected in cases:
+            with self.subTest(extra=e, safe=s_, safeish=t):
+                self.assertEqual(self.sizes(self.build(e, s_, t)), expected)
+
+    def test_risky_never_included_even_on_huge_day(self):
+        result = self.build(extra=3, risky=20)
+        picks = [p for s in result["slips"] for p in s["picks"]]
+        self.assertEqual(len(picks), 3)
+        self.assertTrue(all(p["safety_tier"] == "extra" for p in picks))
+        self.assertEqual(self.build(risky=20)["slips"], [])
+
+    def test_tier_ordering_and_distinctness(self):
+        result = self.build(extra=9, safe=5, safeish=5)
+        slips = result["slips"]
+        self.assertTrue(all(p["safety_tier"] == "extra"
+                            for p in slips[0]["picks"]))
+        self.assertTrue(all(p["safety_tier"] in ("extra", "safe")
+                            for p in slips[1]["picks"]))
+        ids = [p["match_id"] for s in slips for p in s["picks"]]
+        self.assertEqual(len(ids), len(set(ids)))   # بلا تداخل
+
+    def test_budget_splits(self):
+        for args, expected in (((5, 0, 0), [100]),
+                               ((3, 3, 0), [60, 40]),
+                               ((3, 3, 5), [50, 35, 15])):
+            result = self.build(*args)
+            self.assertEqual([s["stake"] for s in result["slips"]], expected)
+            self.assertEqual(sum(s["stake"] for s in result["slips"]),
+                             model.APP_STAKE)
+            for s in result["slips"]:
+                self.assertEqual(sum(p["stake"] for p in s["picks"]),
+                                 s["stake"])
+
+    def test_safety_bar_exclusions(self):
+        news = self.cand(1, signals={"form_strong": True,
+                                     "venue_strong": True,
+                                     "table_strong": True,
+                                     "news_alert": True})
+        short = self.cand(2, p=0.90, market="1X", odds=1.10, threshold=0.72)
+        huge_edge = self.cand(3, edge=0.30)
+        below_floor = self.cand(4, p=0.59, signals={})
+        result = model.choose_app_slips(
+            [news, short, huge_edge, below_floor, self.cand(5), self.cand(6)])
+        ids = {p["match_id"] for s in result["slips"] for p in s["picks"]}
+        self.assertEqual(ids, {"5", "6"})
+
+    def test_extra_safe_needs_alignment(self):
+        lone = self.cand(1, p=0.85, signals={})     # رقم قوي وحدو
+        aligned = self.cand(2, p=0.72)             # إشارات متفقة
+        self.assertFalse(model.is_extra_safe(lone))
+        self.assertTrue(model.is_extra_safe(aligned))
+        self.assertTrue(model._alignment(aligned))
+
+    def test_trap_filter(self):
+        favourite = self.cand(1, p=0.85, signals={
+            "form_strong": True, "venue_strong": True, "table_strong": True,
+            "news_alert": True})
+        self.assertFalse(model.is_extra_safe(favourite))
+        self.assertFalse(model.is_safe(favourite))
+        congested = self.cand(2, p=0.85, signals={
+            "form_strong": True, "venue_strong": True, "table_strong": True,
+            "cong_h": 5})
+        self.assertFalse(model.is_extra_safe(congested))
+        self.assertTrue(model.trap_reasons(congested))
+
+    def test_smartest_market_per_match(self):
+        # GG هو الواضح: الفوز مليح بصح GG أعلى ومتفق، والدابل قصير بزاف
+        gg_signals = {"form_strong": True, "venue_strong": True,
+                      "btts_h": 0.8, "btts_a": 0.8}
+        result = model.choose_app_slips([
+            self.cand(1, "1", p=0.72, odds=1.5),
+            self.cand(1, "GG", p=0.74, odds=None, threshold=0.58,
+                      signals=gg_signals),
+            self.cand(1, "1X", p=0.89, odds=1.14, threshold=0.72),
+            self.cand(2)])
+        pick = [p for s in result["slips"] for p in s["picks"]
+                if p["match_id"] == "1"][0]
+        self.assertEqual(pick["market"], "GG")
+        # الفوز هو الواضح كي GG ضعيف
+        result = model.choose_app_slips([
+            self.cand(1, "1", p=0.78, odds=1.45),
+            self.cand(1, "GG", p=0.60, odds=None, threshold=0.58,
+                      signals=gg_signals),
+            self.cand(2)])
+        pick = [p for s in result["slips"] for p in s["picks"]
+                if p["match_id"] == "1"][0]
+        self.assertEqual(pick["market"], "1")
+        # الدابل شانص هو النسخة الآمنة بزاف كي الفوز وحدو ماشي مضمون
+        result = model.choose_app_slips([
+            self.cand(1, "1", p=0.62, odds=1.9, signals={}),
+            self.cand(1, "1X", p=0.86, odds=1.22, threshold=0.72),
+            self.cand(2)])
+        pick = [p for s in result["slips"] for p in s["picks"]
+                if p["match_id"] == "1"][0]
+        self.assertEqual(pick["market"], "1X")
+
+    def test_old_format_day_settles_and_new_two_slips(self):
+        old = {"date": "2026-12-30", "stake": 100, "status": "wait",
+               "picks": [{"match_id": "1", "market": "1", "p_cal": 0.7,
+                          "odds": 1.8, "stake": 100, "hit": None,
+                          "signals": {}}]}
+        result = self.build(extra=3, safe=3)
+        new_day = {"date": "2026-12-31", "stake": 100, "format": 2,
+                   "status": "wait", "slips": result["slips"],
+                   "picks": [p for s in result["slips"] for p in s["picks"]]}
+        matches = [match(i, 1, "A", "B", (2, 0)) for i in range(1, 8)]
+        bankroll, curve = model.settle_app_slips([old, new_day], matches)
+        self.assertEqual(old["status"], "won")
+        self.assertEqual(new_day["slips"][0]["status"], "won")
+        self.assertIsNotNone(new_day["pnl"])
+        self.assertEqual(len(curve), 2)
+        self.assertEqual(bankroll, model.APP_BANKROLL_START
+                         + old["pnl"] + new_day["pnl"])
+        stats = model.slip_style_stats([old, new_day])
+        self.assertIn("old", stats)
+        self.assertIn("extra", stats)
+
+    def test_tier_learning(self):
+        records = []
+        for i in range(10):
+            records.append({"match_id": str(i), "market": "1", "lg": "PL",
+                            "h": "A", "a": "B", "p": 0.75,
+                            "hit": i < 8, "kickoff": (NOW - timedelta(days=1)).isoformat(),
+                            "odds": 1.5, "edge": 0.05, "signals": {},
+                            "extra_safe": True, "safety_tier": "extra"})
+        learning = model.learn(records, NOW)
+        self.assertEqual(learning["tiers"]["extra"]["n"], 10)
+        self.assertEqual(learning["extra_safe"]["misses"], 2)
+        text = " ".join(model.learning_sentences(learning, None))
+        self.assertIn("الآمن بزاف", text)
 
 
 class TestLog(unittest.TestCase):
@@ -234,6 +411,20 @@ class TestBuildData(unittest.TestCase):
         self.assertEqual(len(data2["state"]["app_slips"]), 1)
         self.assertEqual(data2["app"]["today"]["generated_at"],
                          data["app"]["today"]["generated_at"])
+
+    def test_old_format_today_not_regenerated(self):
+        ms = season(70)
+        today = model.algiers_date(NOW)
+        old_day = {"date": today, "stake": 100, "status": "wait",
+                   "generated_at": "old", "picks": [
+                       {"match_id": "x", "market": "1", "p_cal": 0.7,
+                        "odds": 1.8, "stake": 100, "hit": None,
+                        "signals": {}}]}
+        prev = {"state": {"predictions": [], "app_slips": [old_day]}}
+        data = update.build_data(ms, prev, NOW)
+        self.assertEqual(len(data["state"]["app_slips"]), 1)
+        self.assertEqual(data["app"]["today"]["generated_at"], "old")
+        self.assertNotIn("slips", data["app"]["today"])
 
 
 if __name__ == "__main__":

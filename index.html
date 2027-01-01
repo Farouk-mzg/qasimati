@@ -112,16 +112,22 @@ function why(m){if(m.few)return 'ماتشات قليلة هذا الموسم، �
 function card(m){const g=m.best?m.best.g:'bad';
  return `<div class="card"><button class="head" data-a="open" data-id="${esc(m.id)}" aria-expanded="${open===m.id}"><div class="teams"><span>${esc(m.h)}</span>${m.res?`<span class="score"><bdi dir="rtl">${m.res[0]} - ${m.res[1]}</bdi><small>خلاص</small></span>`:`<span class="mut">${esc(m.time)}</span>`}<span>${esc(m.a)}</span></div><div class="mut">${open===m.id?'▲ خبي التحليل':'▼ شوف التحليل'}</div></button>
 <div class="g">${['1','X','2'].map(x=>btn(m,x)).join('')}</div><div class="g">${['1X','12','X2'].map(x=>btn(m,x)).join('')}</div>${btn(m,'GG')}
-<div class="v ${g}">${ICON[g]}: ${g==='bad'||!m.best?'ماكاش اختيار قوي':esc(label(m.h,m.a,m.best.k))+' ('+pc(m.pred[m.best.k].pc)+')'}${m.news&&m.news.alert?' · 📰 كاين غياب':''}</div>
+<div class="v ${g}">${ICON[g]}: ${g==='bad'||!m.best?'ماكاش اختيار قوي':esc(label(m.h,m.a,m.best.k))+' ('+pc(m.pred[m.best.k].pc)+')'}${m.best&&m.pred&&m.pred[m.best.k]&&m.pred[m.best.k].xs?' · <b>آمن بزاف</b>':''}${m.news&&m.news.alert?' · 📰 كاين غياب':''}</div>
 <div class="mut">السبب: ${esc(why(m))}.</div>${open===m.id?analysis(m):''}</div>`}
+function tierBadge(p){return p.extra_safe?' <b class="ok">آمن بزاف</b>':p.safety_tier==='safe'?' <span class="ok">آمن</span>':p.safety_tier==='safeish'?' <span class="warn">أقل أماناً</span>':''}
 function pickLine(p){const st=p.hit==null?'⏳':p.hit?'✅':'❌';
- return `<div>${st} <b>${esc(label(p.h,p.a,p.market))}</b> <span class="mut">${esc(p.h)} ضد ${esc(p.a)} · ${pc(p.p_cal)}${p.tier?' · ثقة '+esc(p.tier):''}${p.stake?' · '+p.stake+' دج افتراضي':''}${p.odds?' · أودز '+Number(p.odds).toFixed(2):' · بلا أودز'}${p.result?` · خلص ${p.result[0]} - ${p.result[1]}`:''}</span>${p.review?`<div class="mut">${esc(p.review)}</div>`:''}</div>`}
+ return `<div>${st} <b>${esc(label(p.h,p.a,p.market))}</b>${tierBadge(p)} <span class="mut">${esc(p.h)} ضد ${esc(p.a)} · ${pc(p.p_cal)}${p.tier?' · ثقة '+esc(p.tier):''}${p.stake?' · '+p.stake+' دج افتراضي':''}${p.odds?' · أودز '+Number(p.odds).toFixed(2):' · بلا أودز'}${p.result?` · خلص ${p.result[0]} - ${p.result[1]}`:''}</span>${p.extra_safe&&p.obvious_reasons&&p.obvious_reasons.length?`<div class="mut">علاه واضح: ${p.obvious_reasons.map(esc).join('؛ ')}</div>`:''}${p.review?`<div class="mut">${esc(p.review)}</div>`:''}</div>`}
+function slipStatus(s){return s.status==='won'?`<span class="ok">✅ ربحت +${s.pnl} دج افتراضي</span>`:s.status==='lost'?`<span class="bad">❌ خسرت ${s.pnl} دج افتراضي</span>`:s.status==='noplay'?'<span class="mut">ما لعبناش</span>':'<span class="warn">⏳ تستنى النتائج</span>'}
+function subSlipCard(sub){const comb=sub.combined_odds?` · أودز مركب ${Number(sub.combined_odds).toFixed(2)} · احتمال تصيب كاملة ${pc(sub.combined_p)}`:'';
+ return `<div class="card appcard"><div class="row"><b>${esc(sub.name||'قسيمة التطبيق')} (${sub.picks.length})</b>${slipStatus(sub)}</div>${sub.picks.map(pickLine).join('')}
+<div class="row sum"><span>ميزانيتها الافتراضية ${sub.stake} دج موزعة حسب الثقة (Kelly مقيد)${comb}</span></div></div>`}
 function appSlipCard(s,title){if(!s)return '';
- if(!s.picks||!s.picks.length)return `<h2>${title}</h2><div class="card appcard"><b>اليوم ما نلعبش</b><div class="mut">ما كاش اختيار فات القواعد كامل (عتبة معايرة + حافة معقولة + ما كانش إيقاف). النهار يتسجل كيما هو.</div></div>`;
+ if(s.slips){if(!s.slips.length)return `<h2>${title} (${esc(s.date)})</h2><div class="card appcard"><b>اليوم ما نلعبش</b><div class="mut">${esc(s.why||'ما كاش اختيار فات أرضية الأمان. النهار يتسجل كيما هو.')}</div></div>`;
+  return `<h2>${title} (${esc(s.date)})</h2>${s.why?`<div class="mut">${esc(s.why)}</div>`:''}${s.slips.map(subSlipCard).join('')}`}
+ if(!s.picks||!s.picks.length)return `<h2>${title}</h2><div class="card appcard"><b>اليوم ما نلعبش</b><div class="mut">ما كاش اختيار فات القواعد كامل. النهار يتسجل كيما هو.</div></div>`;
  const mult=s.picks.reduce((x,p)=>x*((p.stake||0)/s.stake)*(p.odds||1/Math.max(p.p_cal,.05)),0);
- const status=s.status==='won'?`<span class="ok">✅ ربحت +${s.pnl} دج افتراضي</span>`:s.status==='lost'?`<span class="bad">❌ خسرت ${s.pnl} دج افتراضي</span>`:'<span class="warn">⏳ تستنى النتائج</span>';
  return `<h2>${title} (${esc(s.date)})</h2><div class="card appcard">${s.picks.map(pickLine).join('')}
-<div class="row sum"><span>ميزانية اليوم الافتراضية ${s.stake} دج موزعة حسب الثقة (Kelly مقيد) · أقصى عائد ${mult.toFixed(2)}x</span>${status}</div></div>`}
+<div class="row sum"><span>ميزانية اليوم الافتراضية ${s.stake} دج موزعة حسب الثقة (Kelly مقيد) · أقصى عائد ${mult.toFixed(2)}x</span>${slipStatus(s)}</div></div>`}
 function curveSvg(){if(!APP||!APP.curve||APP.curve.length<2)return '';
  const vals=[APP.bankroll_start,...APP.curve.map(c=>c.bankroll)],min=Math.min(...vals),max=Math.max(...vals),span=Math.max(max-min,1);
  const pts=vals.map((v,i)=>`${(i/(vals.length-1)*100).toFixed(1)},${(55-(v-min)/span*50).toFixed(1)}`).join(' ');

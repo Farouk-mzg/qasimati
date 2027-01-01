@@ -244,6 +244,8 @@ def build_data(matches, prev, now):
                     "p_raw": round(raw[k], 4), "p": round(p_cal, 4),
                     "p_cal": round(p_cal, 4), "odds": odds.get(k),
                     "edge": edge, "grade": g, "threshold": threshold,
+                    "ratings_gap": round(lh * lh_m - la * la_m, 3),
+                    "xg_min": round(min(lh * lh_m, la * la_m), 3),
                     "signals": {**model.signals_for_market(ctx_signals, k),
                                 "edge_ok": model.edge_band_ok(edge)},
                     "reasons": [r for r, on in (
@@ -259,6 +261,14 @@ def build_data(matches, prev, now):
         m["best"] = {"k": best[1]["market"], "g": best[1]["grade"]}
         m["few"] = few
 
+    model.annotate_candidates(candidates, learning)
+    by_match_market = {(c["match_id"], c["market"]): c for c in candidates}
+    for m in matches:
+        if m.get("pred"):
+            for k, p in m["pred"].items():
+                c = by_match_market.get((m["id"], k))
+                p["xs"] = bool(c and c["extra_safe"])
+                p["trap"] = c["trap_reasons"] if c else []
     # 5) نسجلو أحسن اختيار لكل ماتش جاي في 48 ساعة (ما يتبدلش من بعد)
     horizon = now + timedelta(hours=48)
     to_record, seen = [], set()
@@ -270,38 +280,71 @@ def build_data(matches, prev, now):
         to_record.append({k: c[k] for k in
                           ("match_id", "market", "lg", "h", "a", "kickoff",
                            "p_raw", "p", "odds", "edge", "grade", "reasons",
-                           "signals")})
+                           "signals", "extra_safe", "obvious_reasons", "safety_tier")})
     model.record_predictions(log, to_record, now)
     log = model.prune_log(log, now)
 
-    # 6) قسيمة التطبيق لليوم (بتوقيت الجزائر) — تتولد مرة وتثبت
+    # 6) قسائم التطبيق لليوم (بتوقيت الجزائر) — تتولد مرة وتثبت،
+    #    والحجم يتبع واش عطى النهار من اختيارات آمنة. النهار المسجل
+    #    بالشكل القديم ما يتعاودش توليدو.
     today = model.algiers_date(now)
     if not any(s["date"] == today for s in slips):
         todays = [c for c in candidates
                   if model.algiers_date(model.when(c["kickoff"])) == today]
-        picks = model.choose_app_slip(todays)
+        matches_today = len({c["match_id"] for c in todays})
+        result = model.choose_app_slips(todays, learning, matches_today)
+        pick_keys = ("match_id", "market", "lg", "h", "a", "kickoff",
+                     "p_cal", "odds", "edge", "reasons", "signals",
+                     "tier", "stake", "threshold", "extra_safe",
+                     "safety_tier",
+                     "obvious_reasons", "trap_reasons", "safety")
+        sub_slips, flat, seen_picks = [], [], set()
+        for sub in result["slips"]:
+            picks = [{k: p[k] for k in pick_keys} | {"hit": None}
+                     for p in sub["picks"]]
+            sub_slips.append({**{k: sub[k] for k in
+                                 ("kind", "name", "stake", "status",
+                                  "combined_odds", "combined_p")},
+                              "picks": picks})
+            for p in sub["picks"]:
+                if (p["match_id"], p["market"]) not in seen_picks:
+                    seen_picks.add((p["match_id"], p["market"]))
+                    flat.append(p)
         slips.append({
-            "date": today, "stake": model.APP_STAKE,
-            "generated_at": now.isoformat(), "status": "wait" if picks else "noplay",
-            "picks": [{k: p[k] for k in
-                       ("match_id", "market", "lg", "h", "a", "kickoff",
-                        "p_cal", "odds", "edge", "reasons", "signals",
-                        "tier", "stake", "threshold")} | {"hit": None}
-                      for p in picks]})
-        # اختيارات القسيمة تتسجل ثاني في سجل التنبؤات
+            "date": today, "stake": model.APP_STAKE, "format": 2,
+            "generated_at": now.isoformat(),
+            "status": "wait" if sub_slips else "noplay",
+            "safe_count": result["safe_count"],
+            "extra_safe_count": result["extra_safe_count"],
+            "tier_counts": result["tier_counts"],
+            "matches_today": matches_today, "why": result["why"],
+            "slips": sub_slips,
+            "picks": [{k: p[k] for k in pick_keys} | {"hit": None}
+                      for p in flat]})
+        # اختيارات القسائم تتسجل ثاني في سجل التنبؤات (مرة وحدة لكل اختيار)
         model.record_predictions(log, [
             {"match_id": p["match_id"], "market": p["market"], "lg": p["lg"],
              "h": p["h"], "a": p["a"], "kickoff": p["kickoff"],
              "p_raw": p["p_raw"], "p": p["p_cal"], "odds": p["odds"],
              "edge": p["edge"], "grade": p["grade"], "signals": p["signals"],
-             "reasons": p["reasons"] + ["app_slip"]} for p in picks], now)
+             "extra_safe": p["extra_safe"],
+             "safety_tier": p["safety_tier"],
+             "obvious_reasons": p["obvious_reasons"],
+             "reasons": p["reasons"] + ["app_slip"]} for p in flat], now)
     slips = sorted(slips, key=lambda s: s["date"])[-120:]
     bankroll, curve = model.settle_app_slips(slips, matches)
 
     yesterday = model.algiers_date(now - timedelta(days=1))
     app_today = next((s for s in slips if s["date"] == today), None)
     app_yesterday = next((s for s in slips if s["date"] == yesterday), None)
-    settled_picks = [p for s in slips for p in s["picks"] if p.get("hit") is not None]
+    seen_settled, settled_picks = set(), []
+    for s in slips:
+        for p in s.get("picks") or []:
+            key = (s["date"], p["match_id"], p["market"])
+            if p.get("hit") is not None and key not in seen_settled:
+                seen_settled.add(key)
+                settled_picks.append(p)
+    style_stats = model.slip_style_stats(slips)
     sim_public = {k: v for k, v in simulation.items() if k != "records"}
 
     return {
@@ -309,12 +352,14 @@ def build_data(matches, prev, now):
         "model_version": model.MODEL_VERSION,
         "matches": matches,
         "learning": {**learning,
-                     "sentences": model.learning_sentences(learning, simulation)},
+                     "sentences": model.learning_sentences(learning, simulation,
+                                                     style_stats)},
         "simulation": sim_public,
         "app": {"today": app_today, "yesterday": app_yesterday,
                 "history": slips[-30:], "bankroll": bankroll,
                 "bankroll_start": model.APP_BANKROLL_START, "curve": curve,
                 "stake": model.APP_STAKE,
+                "style_stats": style_stats,
                 "picks_settled": len(settled_picks),
                 "picks_hit": sum(1 for p in settled_picks if p["hit"])},
         # الحالة تسافر هنا للتشغيل الجاي عبر PREV_URL
