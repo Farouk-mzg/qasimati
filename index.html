@@ -3,7 +3,6 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>قسيمتي</title>
 <style>
-/* layout: one column, sticky day bar, cards, fixed bottom tabs */
 :root{color-scheme:dark;--bg:#0e1a2b;--card:#16263d;--btn:#21354f;--line:#2c4361;--fg:#eef4fb;--mut:#93a9c4;--sel:#2f8ae0;--ok:#4cc37a;--warn:#f0b43c;--bad:#ef6a6a;--font:'Cairo',system-ui,sans-serif}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);direction:rtl;font-size:14px}
@@ -15,12 +14,12 @@ button:disabled{opacity:.55;cursor:default}
 h1{font-size:20px;margin:0}
 h2{font-size:14px;margin:18px 0 6px;color:var(--mut)}
 .mut{color:var(--mut);font-size:12px}
-.demo{background:#3a3020;color:#ffd98a;border-radius:8px;padding:6px 10px;margin:8px 0;font-size:12px}
 .days{display:grid;grid-template-columns:auto 1fr auto;gap:6px;text-align:center;align-items:center;position:sticky;top:env(safe-area-inset-top,0px);background:var(--bg);padding:6px 0;z-index:5}
 .chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
 .chips button{white-space:nowrap}
 .on{background:var(--sel)!important;color:#fff}
 .card{background:var(--card);border-radius:12px;padding:10px;margin-bottom:10px}
+.appcard{border:1px solid var(--sel)}
 .head{display:block;width:100%;background:none;padding:0;text-align:right}
 .teams{display:flex;justify-content:space-between;gap:8px;font-weight:700;font-size:15px}
 .g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:6px}
@@ -44,6 +43,7 @@ input{background:var(--btn);border:1px solid var(--line);border-radius:8px;paddi
 .score{font-size:20px;line-height:1.2;text-align:center;font-variant-numeric:tabular-nums}
 .score small{display:block;font-size:11px;color:var(--mut)}
 .empty{text-align:center;padding:50px 0;color:var(--mut)}
+svg.curve{width:100%;height:60px;display:block}
 </style>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap">
 <div class="wrap">
@@ -53,126 +53,156 @@ input{background:var(--btn);border:1px solid var(--line);border-radius:8px;paddi
 </div>
 <nav id="nav"></nav>
 <script>
-const LG={PL:['الدوري الإنجليزي'],PD:['الدوري الإسباني'],SA:['الدوري الإيطالي'],BL1:['الدوري الألماني'],FL1:['الدوري الفرنسي'],PPL:['الدوري البرتغالي']};
-const TH={'1':.6,'X':.6,'2':.6,'1X':.75,'12':.75,'X2':.75,'GG':.62};
-let DATA=[];
-const day=d=>d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();
-const iso=o=>{const d=new Date();d.setDate(d.getDate()+o);return day(d)};
-const cache={};
-function matches(off){const date=iso(off);return cache[date]||(cache[date]=DATA.filter(x=>day(new Date(x.utc))===date).map(build))}
-function build(x){
- const before=DATA.filter(m=>m.lg===x.lg&&m.score&&m.utc<x.utc).sort((a,b)=>b.utc.localeCompare(a.utc));
- const hl=before.filter(m=>m.h===x.h).slice(0,5),al=before.filter(m=>m.a===x.a).slice(0,5);
- const hf=hl.map(m=>m.score),af=al.map(m=>[m.score[1],m.score[0]]);
- const h2h=before.filter(m=>(m.h===x.h&&m.a===x.a)||(m.h===x.a&&m.a===x.h)).map(m=>m.h===x.h?m.score:[m.score[1],m.score[0]]);
- const av=(l,f)=>l.length?l.reduce((s,m)=>s+f(m),0)/l.length:1.3;
- // season strength, recent matches weigh more
- const wav=(l,f)=>{let s=0,w=0;l.forEach((m,i)=>{const k=Math.pow(.93,i);s+=k*f(m);w+=k});return (s+3*1.35)/(w+3)};
- const home=before.filter(m=>m.h===x.h),away=before.filter(m=>m.a===x.a);
- const lgH=av(before,m=>m.score[0]),lgA=av(before,m=>m.score[1]);
- const lh=Math.max(.25,wav(home,m=>m.score[0])*wav(away,m=>m.score[0])/lgH);
- const la=Math.max(.2,wav(away,m=>m.score[1])*wav(home,m=>m.score[1])/lgA);
- const P=(l,n)=>{let p=Math.exp(-l);for(let i=1;i<=n;i++)p*=l/i;return p};
- let w=0,d=0,l=0,gg=0;for(let i=0;i<11;i++)for(let j=0;j<11;j++){const p=P(lh,i)*P(la,j);i>j?w+=p:i===j?d+=p:l+=p;if(i&&j)gg+=p}
- const s=w+d+l,p={'1':w/s,'X':d/s,'2':l/s,GG:gg/s};p['1X']=p['1']+p.X;p['12']=p['1']+p['2'];p.X2=p.X+p['2'];
- const od={};if(x.od){['1','X','2'].forEach((k,i)=>od[k]=x.od[i]);[['1X','1','X'],['12','1','2'],['X2','X','2']].forEach(([k,a,b])=>od[k]=1/(1/od[a]+1/od[b]))}
- return{news:x.news,id:x.id,date:day(new Date(x.utc)),lg:x.lg,h:x.h,a:x.a,time:new Date(x.utc).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}),
-  hf,af,hOpp:hl.map(m=>m.a),aOpp:al.map(m=>m.h),h2h,p,od,few:hf.length<3||af.length<3,res:x.score,
-  past:!!x.score||new Date(x.utc)<new Date()}}
-function label(m,k){return{'1':'فوز '+m.h,'X':'تعادل','2':'فوز '+m.a,'1X':'دابل شانص '+m.h,'12':m.h+' أو '+m.a,'X2':'دابل شانص '+m.a,GG:'تسجيل كلا الفريقين'}[k]}
-function gap(m,k){const o=m.od;if(!o[k]||!o['1'])return false;const s=1/o['1']+1/o.X+1/o['2'],q=x=>1/o[x]/s;
- const market={'1':q('1'),X:q('X'),'2':q('2'),'1X':q('1')+q('X'),'12':q('1')+q('2'),X2:q('X')+q('2')}[k];return m.p[k]-market>.15}
-let REP=null,CAP={};
-const KN={'1':'فوز 1','2':'فوز 2','1X':'دابل شانص 1X','12':'1 أو 2',X2:'دابل شانص X2',GG:'تسجيل كلا الفريقين',X:'تعادل'};
-function review(){const st={},days={};Object.keys(TH).forEach(k=>st[k]={n:0,hit:0,p:0});
- const list=DATA.filter(x=>x.score).map(x=>({x,m:build(x)})).filter(o=>!o.m.few);
- list.forEach(({x,m})=>Object.keys(TH).forEach(k=>{if(m.p[k]>=TH[k]){const s=st[k];s.n++;s.p+=m.p[k];if(won(k,x.score))s.hit++}}));
- CAP={};Object.keys(st).forEach(k=>{const s=st[k];if(s.n<30||s.hit/s.n<s.p/s.n-.06)CAP[k]=true});
- list.forEach(({x,m})=>{const[k,g]=best(m);if(g!=='ok')return;const d=day(new Date(x.utc)),r=days[d]||(days[d]={utc:x.utc,l:[]});if(x.utc>r.utc)r.utc=x.utc;r.l.push({x,k,p:m.p[k],w:won(k,x.score)})});
- REP={st,days:Object.values(days).sort((a,b)=>b.utc.localeCompare(a.utc)).slice(0,3)}}
-function reviewView(){if(!REP)return '<h2>محاسبة التطبيق</h2><div class="mut">جاري الحساب...</div>';
- const mine=hist.flatMap(h=>h.picks).filter(p=>p.done),line=g=>{const l=mine.filter(p=>p.g===g);return l.length?`<div class="row"><span>لعبت وهو قال ${ICON[g]}</span><b>ربحت ${l.filter(p=>won(p.k,p.res)).length} من ${l.length}</b></div>`:''};
- return `<h2>محاسبة التطبيق (هذا الموسم)</h2><div class="card sum">${Object.keys(TH).filter(k=>REP.st[k].n).map(k=>{const s=REP.st[k];return `<div class="row"><span>${KN[k]}</span><b class="${CAP[k]?'warn':'ok'}">${pc(s.hit/s.n)} من ${s.n}${CAP[k]?' · نحينا ✅':''}</b></div>`}).join('')}${line('ok')}${line('warn')}${line('bad')}</div>
-${REP.days.map(r=>`<h2>اقتراحات ${new Date(r.utc).toLocaleDateString('ar-DZ',{day:'numeric',month:'long'})}: صاب ${r.l.filter(o=>o.w).length} من ${r.l.length}</h2><div class="card">${r.l.map(o=>`<div>${o.w?'✅':'❌'} ${label(o.x,o.k)} <span class="mut">${o.x.h} <bdi dir="rtl">${o.x.score[0]} - ${o.x.score[1]}</bdi> ${o.x.a}</span></div>`).join('')}</div>`).join('')}`}
-function grade(m,k){const p=m.p[k],t=TH[k];let g=p>=t?'ok':p>=t-.07?'warn':'bad';if(g==='ok'&&CAP[k])g='warn';if(g==='ok'&&m.news&&m.news.alert)g='warn';if(m.few)g='bad';else if(g==='ok'&&gap(m,k))g='warn';return g}
+const LG={PL:'الدوري الإنجليزي',PD:'الدوري الإسباني',SA:'الدوري الإيطالي',BL1:'الدوري الألماني',FL1:'الدوري الفرنسي',PPL:'الدوري البرتغالي'};
+const MARKETS=['1','X','2','1X','12','X2','GG'];
+const KN={'1':'فوز المضيف','2':'فوز الضيف','1X':'دابل شانص 1X','12':'1 أو 2',X2:'دابل شانص X2',GG:'تسجيل كلا الفريقين',X:'تعادل'};
 const ICON={ok:'✅ العب',warn:'⚠️ بحذر',bad:'❌ تجنب'};
-function best(m){const green=Object.keys(TH).filter(k=>grade(m,k)==='ok');
- if(green.length){const o=[['1','2'],['GG'],['1X','X2','12']].map(set=>set.filter(k=>green.includes(k)).sort((a,b)=>m.p[b]-m.p[a])[0]).find(Boolean);return[o,'ok']}for(const set of [['1','2'],['GG'],['1X','X2','12']]){const k=set.sort((a,b)=>m.p[b]-m.p[a])[0];if(m.p[k]>=TH[k])return[k,grade(m,k)]}
- const k=Object.keys(TH).sort((a,b)=>(m.p[b]-TH[b])-(m.p[a]-TH[a]))[0];return[k,grade(m,k)]}
-function won(k,[h,a]){return{'1':h>a,'X':h===a,'2':h<a,'1X':h>=a,'12':h!==a,'X2':h<=a,GG:h>0&&a>0}[k]}
+let DATA=[],APP=null,LEARN=null,SIM=null;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const pc=x=>x==null?'-':Math.round(x*100)+'%';
+const day=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const iso=o=>{const d=new Date();d.setDate(d.getDate()+o);return day(d)};
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem('qs-'+k))??d}catch(e){return d}};
 const save=(k,v)=>{try{localStorage.setItem('qs-'+k,JSON.stringify(v))}catch(e){}};
 let tab='home',off=0,league='all',open=null,msg='';
-let slip=load('slip',[]).filter(s=>s.date>=''&&s.id),hist=load('hist',[]),budget=load('budget',0);
-
-const pc=x=>Math.round(x*100)+'%';
-function btn(m,k){const sel=slip.some(s=>s.id===m.id&&s.k===k);const short={'1':'فوز '+m.h,'X':'تعادل','2':'فوز '+m.a,'1X':'دابل '+m.h,'12':'1 أو 2','X2':'دابل '+m.a,GG:'تسجيل كلا الفريقين'}[k];
- return `<button class="o ${k==='GG'?'wide':''} ${sel?'on':''}" aria-pressed="${sel}" ${m.past?'disabled':''} data-a="pick" data-id="${m.id}" data-k="${k}">${short}<b>${m.od[k]?m.od[k].toFixed(2):pc(m.p[k])}</b></button>`}
+let slip=load('slip',[]).filter(s=>s&&s.id),hist=load('hist',[]),budget=load('budget',0);
+function won(k,r){if(!r)return false;const[h,a]=r;return{'1':h>a,'X':h===a,'2':h<a,'1X':h>=a,'12':h!==a,'X2':h<=a,GG:h>0&&a>0}[k]}
+function label(h,a,k){return{'1':'فوز '+h,'X':'تعادل','2':'فوز '+a,'1X':'دابل شانص '+h,'12':h+' أو '+a,'X2':'دابل شانص '+a,GG:'تسجيل كلا الفريقين'}[k]}
+function view(x){ // يعرض الماتش بالتنبؤ الجاي من data.json، بلا حساب نموذج هنا
+ const before=DATA.filter(m=>m.lg===x.lg&&m.score&&m.utc<x.utc).sort((a,b)=>b.utc.localeCompare(a.utc));
+ const hl=before.filter(m=>m.h===x.h).slice(0,5),al=before.filter(m=>m.a===x.a).slice(0,5);
+ return{...x,date:day(new Date(x.utc)),time:new Date(x.utc).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}),
+  hf:hl.map(m=>m.score),af:al.map(m=>[m.score[1],m.score[0]]),hOpp:hl.map(m=>m.a),aOpp:al.map(m=>m.h),
+  h2h:before.filter(m=>(m.h===x.h&&m.a===x.a)||(m.h===x.a&&m.a===x.h)).map(m=>m.h===x.h?m.score:[m.score[1],m.score[0]]),
+  res:x.score,past:!!x.score||new Date(x.utc)<new Date()}}
+const matches=o=>DATA.filter(x=>day(new Date(x.utc))===iso(o)).map(view);
+function gradeOf(m,k){return m.pred&&m.pred[k]?m.pred[k].g:'bad'}
+function btn(m,k){const sel=slip.some(s=>s.id===m.id&&s.k===k),p=m.pred&&m.pred[k];
+ const short={'1':'فوز '+m.h,'X':'تعادل','2':'فوز '+m.a,'1X':'دابل '+m.h,'12':'1 أو 2','X2':'دابل '+m.a,GG:'تسجيل كلا الفريقين'}[k];
+ return `<button class="o ${k==='GG'?'wide':''} ${sel?'on':''}" aria-pressed="${sel}" ${m.past||!p?'disabled':''} data-a="pick" data-id="${esc(m.id)}" data-k="${k}">${esc(short)}<b>${p&&p.od?p.od.toFixed(2):p?pc(p.pc):'-'}</b></button>`}
 function form(list){return list.map(([f,a])=>`<span class="f ${f>a?'ok':f<a?'bad':'warn'}">${f>a?'ر':f<a?'خ':'ت'}</span>`).join('')}
 function goals(l){return l.reduce((s,m)=>s+m[0],0)+' سجل، '+l.reduce((s,m)=>s+m[1],0)+' استقبل'}
 function last(m,team,list,home){const opp=home?m.hOpp:m.aOpp;
- return `<table class="last">${list.map(([f,a],i)=>`<tr><td>${home?`<b>${team}</b>`:opp[i]}</td><td class="sc"><bdi dir="rtl">${home?f:a} - ${home?a:f}</bdi></td><td>${home?opp[i]:`<b>${team}</b>`}</td><td>${form([[f,a]])}</td></tr>`).join('')}</table>`}
-const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+ return `<table class="last">${list.map(([f,a],i)=>`<tr><td>${home?`<b>${esc(team)}</b>`:esc(opp[i])}</td><td class="sc"><bdi dir="rtl">${home?f:a} - ${home?a:f}</bdi></td><td>${home?esc(opp[i]):`<b>${esc(team)}</b>`}</td><td>${form([[f,a]])}</td></tr>`).join('')}</table>`}
 function newsView(n){if(!n)return '<div class="mut">📰 مازال ما كاش أخبار لهذا الماتش.</div>';
- return `<div><b>📰 الأخبار</b> <span class="mut">${new Date(n.at).toLocaleString('ar-DZ')}</span><div style="white-space:pre-line">${esc(n.text)}</div><div>${n.src.filter(s=>/^https:/.test(s.u)).map(s=>`<a href="${esc(s.u)}" target="_blank" rel="noopener" style="color:var(--mut);margin-inline-end:8px">${esc(s.t)}</a>`).join('')}</div><div>${(n.q||[]).map(q=>`<a href="https://www.google.com/search?q=${encodeURIComponent(q)}" target="_blank" rel="noopener" style="color:var(--sel);margin-inline-end:8px">${esc(q)}</a>`).join('')}</div></div>`}
-function analysis(m){return `<div class="an">${newsView(m.news)}<div><b>${m.h}</b> آخر 5 في داره: ${form(m.hf)} (${goals(m.hf)})</div>${last(m,m.h,m.hf,true)}<div><b>${m.a}</b> آخر 5 برا: ${form(m.af)} (${goals(m.af)})</div>${last(m,m.a,m.af,false)}
-<div>المواجهات (${m.h} - ${m.a}): ${m.h2h.map(x=>`<bdi dir="rtl">${x[0]} - ${x[1]}</bdi>`).join('، ')||'ما تلاقاوش هذا الموسم'}</div>
-<table>${Object.keys(TH).map(k=>`<tr><td>${label(m,k)}</td><td>${pc(m.p[k])}</td><td class="${grade(m,k)}">${ICON[grade(m,k)]}</td></tr>`).join('')}</table></div>`}
-const done=m=>!!m.res;
-function why(m,k,g){
- if(m.few)return 'ماتشات قليلة هذا الموسم، ما نقدرش نحكم';
- const r=[],c=(l,f)=>l.filter(f).length,w=x=>x[0]>x[1],lo=x=>x[0]<x[1],sum=(l,i)=>l.reduce((s,x)=>s+x[i],0);
- const home=()=>`${m.h} في داره: ربح ${c(m.hf,w)} وخسر ${c(m.hf,lo)} من آخر ${m.hf.length} (سجل ${sum(m.hf,0)}، استقبل ${sum(m.hf,1)})`;
- const away=()=>`${m.a} برا: ربح ${c(m.af,w)} وخسر ${c(m.af,lo)} من آخر ${m.af.length} (سجل ${sum(m.af,0)}، استقبل ${sum(m.af,1)})`;
- if(k==='GG')r.push(`${m.h} في داره سجلو في ${c(m.hf,x=>x[0]&&x[1])} من ${m.hf.length} ماتشات الفريقين`,`${m.a} برا في ${c(m.af,x=>x[0]&&x[1])} من ${m.af.length}`);
- else r.push(home(),away());
- if(gap(m,k)){const s=1/m.od['1']+1/m.od.X+1/m.od['2'],q=x=>1/m.od[x]/s;const mk={'1':q('1'),X:q('X'),'2':q('2'),'1X':q('1')+q('X'),'12':q('1')+q('2'),X2:q('X')+q('2')}[k];r.push(`الأودز معناها ${pc(mk)} برك، وأنا نحسب ${pc(m.p[k])}. الأودز تقدر تكون عارفة حاجة ما نشوفهاش`)}
+ return `<div><b>📰 الأخبار</b> <span class="mut">${esc(new Date(n.at).toLocaleString('ar-DZ'))}</span><div style="white-space:pre-line">${esc(n.text)}</div><div>${(n.src||[]).filter(s=>/^https:/.test(s.u)).map(s=>`<a href="${esc(s.u)}" target="_blank" rel="noopener" style="color:var(--mut);margin-inline-end:8px">${esc(s.t)}</a>`).join('')}</div></div>`}
+function formList(f){if(!f||!f.last5.length)return '<div class="mut">ما كاش ماتشات سابقة كافية.</div>';
+ return `<table class="last">${f.last5.map(g=>`<tr><td>${g.venue==='home'?'في دارو':'برا'}</td><td>${esc(g.opp)}</td><td class="sc"><bdi dir="rtl">${g.gf} - ${g.ga}</bdi></td><td>${form([[g.gf,g.ga]])}</td></tr>`).join('')}</table>
+<div class="mut">آخر 5: يسجل ${f.s5.gf} ويستقبل ${f.s5.ga} في الماتش · شباك نظيفة ${pc(f.s5.cs)} · كلا الفريقين ${pc(f.s5.btts)} · فوق 2.5 ${pc(f.s5.over25)} · نقاط موزونة بقوة الخصم ${f.s5.adj_pts}${f.s10.n>5?` · آخر 10: يسجل ${f.s10.gf}، يستقبل ${f.s10.ga}`:''}</div>`}
+function analysis(m){const c=m.ctx;
+ return `<div class="an">${newsView(m.news)}
+${c?`<div><b>${esc(m.h)}</b> آخر 5 في دارو:</div>${formList(c.home_venue)}
+<div><b>${esc(m.h)}</b> آخر 5 عموماً:</div>${formList(c.home_all)}
+<div><b>${esc(m.a)}</b> آخر 5 برا:</div>${formList(c.away_venue)}
+<div><b>${esc(m.a)}</b> آخر 5 عموماً:</div>${formList(c.away_all)}
+<div>الترتيب المحسوب: ${esc(m.h)} ${c.table_h.rank?'#'+c.table_h.rank+' ('+c.table_h.pts+' نقطة)':'-'} · ${esc(m.a)} ${c.table_a.rank?'#'+c.table_a.rank+' ('+c.table_a.pts+' نقطة)':'-'}</div>
+<div>الراحة: ${esc(m.h)} ${c.rest_h==null?'-':Math.round(c.rest_h)+' يوم'} (${c.cong_h} ماتش في 14 يوم) · ${esc(m.a)} ${c.rest_a==null?'-':Math.round(c.rest_a)+' يوم'} (${c.cong_a} في 14 يوم)</div>
+<div>المواجهات الأخيرة: ${c.h2h.length?c.h2h.map(x=>`${esc(x.h)} <bdi dir="rtl">${x.score[0]} - ${x.score[1]}</bdi> ${esc(x.a)}`).join(' · '):'ما تلاقاوش هذا الموسم'}</div>
+${c.home_trend!=null?`<div>أفضلية الدار في الدوري آخر 20 يوم: فوز المضيف ${pc(c.home_trend)}</div>`:''}`
+:`<div><b>${esc(m.h)}</b> آخر 5 في دارو: ${form(m.hf)} (${goals(m.hf)})</div>${last(m,m.h,m.hf,true)}
+<div><b>${esc(m.a)}</b> آخر 5 برا: ${form(m.af)} (${goals(m.af)})</div>${last(m,m.a,m.af,false)}`}
+${m.pred?`<table>${MARKETS.map(k=>{const p=m.pred[k];return `<tr><td>${esc(label(m.h,m.a,k))}</td><td>${pc(p.pc)}</td><td class="mut">${p.edge==null?'بلا أودز':'حافة '+(p.edge>=0?'+':'')+pc(p.edge)}</td><td class="${p.g}">${ICON[p.g]}</td></tr>`}).join('')}</table>`:'<div class="mut">ما كانش تنبؤ لهذا الماتش (خلص ولا بدا).</div>'}</div>`}
+function why(m){if(m.few)return 'ماتشات قليلة هذا الموسم، ما نقدرش نحكم';
+ if(!m.best||!m.pred)return 'ما كانش تنبؤ';
+ const k=m.best.k,p=m.pred[k],r=[`أحسن اختيار عندي ${label(m.h,m.a,k)} بنسبة معايرة ${pc(p.pc)} والعتبة ${pc(p.th)}`];
+ if(p.edge!=null)r.push(p.edge>0.15?'الأودز ما يوافقش هاذ النسبة، السوق يقدر يكون عارف حاجة ما نشوفهاش':'الحافة ضد السوق '+(p.edge>=0?'+':'')+pc(p.edge));
  if(m.news&&m.news.alert)r.push('كاين غياب مهم، شوف الأخبار');
- if(CAP[k])r.push('هذا النوع غلطت فيه بزاف هذا الموسم');
- if(g!=='ok'&&m.p[k]<TH[k])r.push(`النسبة ${pc(m.p[k])} أقل من ${pc(TH[k])} لي نطلبها`);
+ if(LEARN&&LEARN.markets[k]&&LEARN.markets[k].suspended)r.push('هذا النوع موقف مؤقتاً: غلطت فيه بزاف في آخر 20 يوم');
  return r.join('. ')}
-function card(m){const[k,g]=best(m);return `<div class="card"><button class="head" data-a="open" data-id="${m.id}" aria-expanded="${open===m.id}"><div class="teams"><span>${m.h}</span>${done(m)?`<span class="score"><bdi dir="rtl">${m.res[0]} - ${m.res[1]}</bdi><small>خلاص</small></span>`:`<span class="mut">${m.time}</span>`}<span>${m.a}</span></div><div class="mut">${open===m.id?'▲ خبي التحليل':'▼ شوف التحليل'}</div></button>
+function card(m){const g=m.best?m.best.g:'bad';
+ return `<div class="card"><button class="head" data-a="open" data-id="${esc(m.id)}" aria-expanded="${open===m.id}"><div class="teams"><span>${esc(m.h)}</span>${m.res?`<span class="score"><bdi dir="rtl">${m.res[0]} - ${m.res[1]}</bdi><small>خلاص</small></span>`:`<span class="mut">${esc(m.time)}</span>`}<span>${esc(m.a)}</span></div><div class="mut">${open===m.id?'▲ خبي التحليل':'▼ شوف التحليل'}</div></button>
 <div class="g">${['1','X','2'].map(x=>btn(m,x)).join('')}</div><div class="g">${['1X','12','X2'].map(x=>btn(m,x)).join('')}</div>${btn(m,'GG')}
-<div class="v ${g}">${ICON[g]}: ${g==='bad'?'ماكاش اختيار قوي':label(m,k)+' ('+pc(m.p[k])+')'}${m.news&&m.news.alert?' · 📰 كاين غياب':''}${gap(m,k)?' · الأودز ما يوافقش هاذ النسبة':''}</div><div class="mut">السبب: ${why(m,k,g)}.</div>${open===m.id?analysis(m):''}</div>`}
+<div class="v ${g}">${ICON[g]}: ${g==='bad'||!m.best?'ماكاش اختيار قوي':esc(label(m.h,m.a,m.best.k))+' ('+pc(m.pred[m.best.k].pc)+')'}${m.news&&m.news.alert?' · 📰 كاين غياب':''}</div>
+<div class="mut">السبب: ${esc(why(m))}.</div>${open===m.id?analysis(m):''}</div>`}
+function pickLine(p){const st=p.hit==null?'⏳':p.hit?'✅':'❌';
+ return `<div>${st} <b>${esc(label(p.h,p.a,p.market))}</b> <span class="mut">${esc(p.h)} ضد ${esc(p.a)} · ${pc(p.p_cal)}${p.tier?' · ثقة '+esc(p.tier):''}${p.stake?' · '+p.stake+' دج افتراضي':''}${p.odds?' · أودز '+Number(p.odds).toFixed(2):' · بلا أودز'}${p.result?` · خلص ${p.result[0]} - ${p.result[1]}`:''}</span>${p.review?`<div class="mut">${esc(p.review)}</div>`:''}</div>`}
+function appSlipCard(s,title){if(!s)return '';
+ if(!s.picks||!s.picks.length)return `<h2>${title}</h2><div class="card appcard"><b>اليوم ما نلعبش</b><div class="mut">ما كاش اختيار فات القواعد كامل (عتبة معايرة + حافة معقولة + ما كانش إيقاف). النهار يتسجل كيما هو.</div></div>`;
+ const mult=s.picks.reduce((x,p)=>x*((p.stake||0)/s.stake)*(p.odds||1/Math.max(p.p_cal,.05)),0);
+ const status=s.status==='won'?`<span class="ok">✅ ربحت +${s.pnl} دج افتراضي</span>`:s.status==='lost'?`<span class="bad">❌ خسرت ${s.pnl} دج افتراضي</span>`:'<span class="warn">⏳ تستنى النتائج</span>';
+ return `<h2>${title} (${esc(s.date)})</h2><div class="card appcard">${s.picks.map(pickLine).join('')}
+<div class="row sum"><span>ميزانية اليوم الافتراضية ${s.stake} دج موزعة حسب الثقة (Kelly مقيد) · أقصى عائد ${mult.toFixed(2)}x</span>${status}</div></div>`}
+function curveSvg(){if(!APP||!APP.curve||APP.curve.length<2)return '';
+ const vals=[APP.bankroll_start,...APP.curve.map(c=>c.bankroll)],min=Math.min(...vals),max=Math.max(...vals),span=Math.max(max-min,1);
+ const pts=vals.map((v,i)=>`${(i/(vals.length-1)*100).toFixed(1)},${(55-(v-min)/span*50).toFixed(1)}`).join(' ');
+ return `<svg class="curve" viewBox="0 0 100 60" preserveAspectRatio="none" aria-label="منحنى الرصيد الافتراضي"><polyline points="${pts}" fill="none" stroke="var(--sel)" stroke-width="2"/></svg>`}
+function versus(){const mine=hist.flatMap(h=>h.picks).filter(p=>p.done);
+ const myHit=mine.filter(p=>won(p.k,p.res)).length;
+ const appN=APP?APP.picks_settled:0,appHit=APP?APP.picks_hit:0;
+ return `<h2>أنا ضد التطبيق</h2><div class="card sum">
+<div class="row"><span>اختياراتك المسواة</span><b>${mine.length?`صبت ${myHit} من ${mine.length} (${pc(myHit/mine.length)})`:'مازال ما سويت حتى اختيار'}</b></div>
+<div class="row"><span>اختيارات التطبيق المسواة</span><b>${appN?`صاب ${appHit} من ${appN} (${pc(appHit/appN)})`:'مازال ما سوى حتى اختيار'}</b></div>
+${APP?`<div class="row"><span>رصيدو الافتراضي</span><b class="${APP.bankroll>=APP.bankroll_start?'ok':'bad'}">${APP.bankroll} دج (بدا بـ${APP.bankroll_start})</b></div>${curveSvg()}`:''}
+<div class="mut">انت دير قسيمتك لروحك، وهو يدير قسيمتو الورقية قدامك ويتعلم منها كل نهار.</div></div>`}
+function learnCard(){if(!LEARN)return '';
+ return `<h2>واش تعلم اليوم</h2><div class="card sum">${(LEARN.sentences||[]).map(s=>`<div>• ${esc(s)}</div>`).join('')}
+<table>${MARKETS.map(k=>{const s=LEARN.markets[k];return `<tr><td>${KN[k]}</td><td>${s.n?`توقع ${pc(s.pred)} · صاب ${pc(s.actual)} من ${s.n}`:'مازال ما كاش عينة'}</td><td class="${s.suspended?'bad':'mut'}">${s.suspended?'موقف':'عتبة '+pc(s.threshold)}</td></tr>`}).join('')}</table>
+${LEARN.signals&&Object.keys(LEARN.signals).length?`<div><b>ثقة الإشارات</b> (من الصواب والغلط معاً): ${Object.entries(LEARN.signals).map(([k,v])=>`${esc(k)}: صابت ${pc(v.actual)} من ${v.n}`).join(' · ')}</div>`:''}
+<div class="mut">التعلم من آخر ${LEARN.window_days} يوم، الأيام القريبة توزن أكثر، والعينة الصغيرة تبدل شوية برك. الفوز بأودز قصير ما يعلمش كيما فوز بحافة حقيقية.</div></div>`}
+function simCard(){if(!SIM||!SIM.picks)return '';
+ return `<h2>محاكاة آخر ${SIM.days} يوم</h2><div class="card sum">
+<div class="row"><span>اختيارات المحاكاة</span><b>صابت ${SIM.hits} من ${SIM.picks} (${pc(SIM.hit_rate)})</b></div>
+<div class="row"><span>متوسط النسبة المتوقعة</span><b>${pc(SIM.avg_predicted)}</b></div>
+<div class="row"><span>Brier (أقل خير)</span><b>${SIM.brier_model} ضد ${SIM.brier_baseline} للأساس الساذج</b></div>
+<div class="mut">محاكاة يوم بيوم بمعلومات قبل ذاك النهار برك. ما كانش أودز تاريخية، فما كانش ROI ولا CLV هنا — ما نخترعوش أرقام.</div></div>`}
 function home(){const all=matches(off),list=all.filter(m=>league==='all'||m.lg===league);
- const d=new Date();d.setDate(d.getDate()+off);const name=off===0?'اليوم':off===1?'غدوة':off===-1?'البارح':d.toLocaleDateString('ar-DZ',{weekday:'long'});
- return `<div class="days"><button data-a="day" data-v="-1">▶ قبل</button><div><b>${name}</b><div class="mut">${d.toLocaleDateString('ar-DZ',{day:'numeric',month:'long',year:'numeric'})}</div></div><button data-a="day" data-v="1">بعد ◀</button></div>
-<div class="chips">${[['all','الكل'],...Object.entries(LG).map(([k,v])=>[k,v[0]])].map(([k,n])=>`<button class="${league===k?'on':''}" data-a="lg" data-v="${k}">${n}</button>`).join('')}</div>
-${list.length?Object.keys(LG).map(k=>{const x=list.filter(m=>m.lg===k);return x.length?`<h2>${LG[k][0]}</h2>`+x.map(card).join(''):''}).join(''):`<div class="empty">${off===0?'لا توجد مباريات اليوم':'لا توجد مباريات في هذا النهار'}</div>`}`}
-function totals(){const odd=slip.filter(s=>s.od).reduce((x,s)=>x*s.od,1),p=slip.reduce((x,s)=>x*s.p,1);return{odd,p,hasOdd:slip.some(s=>s.od),gg:slip.some(s=>!s.od)}}
+ const d=new Date();d.setDate(d.getDate()+off);
+ const name=off===0?'اليوم':off===1?'غدوة':off===-1?'البارح':d.toLocaleDateString('ar-DZ',{weekday:'long'});
+ const top=off===0&&APP?appSlipCard(APP.today,'قسيمة التطبيق اليوم')+appSlipCard(APP.yesterday,'قسيمة التطبيق البارح')+versus()+learnCard():'';
+ return top+`<div class="days"><button data-a="day" data-v="-1">▶ قبل</button><div><b>${esc(name)}</b><div class="mut">${esc(d.toLocaleDateString('ar-DZ',{day:'numeric',month:'long',year:'numeric'}))}</div></div><button data-a="day" data-v="1">بعد ◀</button></div>
+<div class="chips">${[['all','الكل'],...Object.entries(LG)].map(([k,n])=>`<button class="${league===k?'on':''}" data-a="lg" data-v="${k}">${esc(n)}</button>`).join('')}</div>
+${list.length?Object.keys(LG).map(k=>{const x=list.filter(m=>m.lg===k);return x.length?`<h2>${esc(LG[k])}</h2>`+x.map(card).join(''):''}).join(''):`<div class="empty">${off===0?'لا توجد مباريات اليوم':'لا توجد مباريات في هذا النهار'}</div>`}`}
+function totals(){const odd=slip.filter(s=>s.od).reduce((x,s)=>x*s.od,1),p=slip.reduce((x,s)=>x*s.p,1);
+ return{odd,p,hasOdd:slip.some(s=>s.od),noOdd:slip.some(s=>!s.od)}}
 const spent=()=>{const n=new Date();return hist.filter(h=>{const t=new Date(h.at);return t.getMonth()===n.getMonth()&&t.getFullYear()===n.getFullYear()}).reduce((s,h)=>s+h.stake,0)};
-function slipView(){if(!slip.length)return `<div class="empty">${msg||'القسيمة فارغة. كليكي على اختيار في الرئيسية.'}</div>`;
+function gain(v){const t=totals();return t.noOdd||!t.hasOdd?'غير معروف':Math.round(v*t.odd)+' دج'}
+function slipView(){if(!slip.length)return `<div class="empty">${esc(msg||'قسيمتك فارغة. كليكي على اختيار في الرئيسية.')}</div>`;
  const t=totals(),weak=slip.reduce((a,b)=>b.p<a.p?b:a),risk=slip.some(s=>s.g==='bad')||t.p<.3?['bad','خطيرة']:t.p<.5?['warn','متوسطة']:['ok','سيف نسبيا'];
- return `<h2>القسيمة (${slip.length})</h2>${slip.map(s=>`<div class="card"><div class="row"><span class="mut">${s.match}</span><button data-a="del" data-id="${s.id}" aria-label="نحي">✕</button></div><div class="row"><b>${s.text}</b><b>${s.od?s.od.toFixed(2):'بلا أودز'}</b></div><div class="${s.g}">${ICON[s.g]} · ${pc(s.p)}</div></div>`).join('')}
-<div class="card sum"><div class="row"><span>الأودز الإجمالي</span><b>${t.hasOdd?t.odd.toFixed(2):'-'}</b></div>${t.gg?'<div class="mut">الأودز ما يحسبش "تسجيل كلا الفريقين".</div>':''}
-<div class="row"><span>احتمال تربح كاملة</span><b>${pc(t.p)}</b></div><div class="${risk[0]}">التقييم: ${risk[1]}</div>${slip.length>1?`<div>أضعف اختيار: ${weak.text} (${pc(weak.p)})</div>`:''}
+ return `<h2>قسيمتي (${slip.length})</h2>${slip.map(s=>`<div class="card"><div class="row"><span class="mut">${esc(s.match)}</span><button data-a="del" data-id="${esc(s.id)}" aria-label="نحي">✕</button></div><div class="row"><b>${esc(s.text)}</b><b>${s.od?s.od.toFixed(2):'بلا أودز'}</b></div><div class="${s.g}">${ICON[s.g]} · ${pc(s.p)}</div></div>`).join('')}
+<div class="card sum"><div class="row"><span>الأودز الإجمالي</span><b>${t.hasOdd?t.odd.toFixed(2):'-'}</b></div>${t.noOdd?'<div class="mut">الأودز ما يحسبش الاختيارات بلا أودز (GG).</div>':''}
+<div class="row"><span>احتمال تربح كاملة</span><b>${pc(t.p)}</b></div><div class="${risk[0]}">التقييم: ${risk[1]}</div>${slip.length>1?`<div>أضعف اختيار: ${esc(weak.text)} (${pc(weak.p)})</div>`:''}
 <div class="row"><label for="stake">المبلغ (دج)</label><input id="stake" type="number" min="1" inputmode="numeric" value="${load('stake',100)}"></div>
-<div class="row"><span>الربح الممكن</span><b id="gain">${gain(load('stake',100))}</b></div><div id="err" class="bad" aria-live="polite">${msg}</div>
+<div class="row"><span>الربح الممكن</span><b id="gain">${gain(load('stake',100))}</b></div><div id="err" class="bad" aria-live="polite">${esc(msg)}</div>
 <button class="go" data-a="confirm">أكد القسيمة</button></div>`}
-function gain(v){const t=totals();return t.gg||!t.hasOdd?'غير معروف':Math.round(v*t.odd)+' دج'}
 function status(h){const r=h.picks.map(s=>s.done?won(s.k,s.res):null);return r.includes(false)?'lost':r.includes(null)?'wait':'won'}
-function histView(){return reviewView()+myHist()}
-function myHist(){const w=hist.filter(h=>status(h)==='won').length,l=hist.filter(h=>status(h)==='lost').length,sp=spent();
- return `<h2>السجل</h2><div class="card sum"><div class="row"><span>ربحت / خسرت</span><b>${w} / ${l}</b></div><div class="row"><span>لعبت هذا الشهر</span><b>${sp} دج</b></div>
+function histView(){const w=hist.filter(h=>status(h)==='won').length,l=hist.filter(h=>status(h)==='lost').length,sp=spent();
+ const appHist=APP&&APP.history?[...APP.history].reverse().slice(0,14):[];
+ return versus()+learnCard()+simCard()
+ +`<h2>سجل التطبيق</h2>${appHist.length?appHist.map(s=>appSlipCard(s,'قسيمة التطبيق')).join(''):'<div class="card mut">مازال ما بداش.</div>'}`
+ +`<h2>سجلي</h2><div class="card sum"><div class="row"><span>ربحت / خسرت</span><b>${w} / ${l}</b></div>
+<div class="row"><span>لعبت هذا الشهر</span><b>${sp} دج</b></div>
 <div class="row"><label for="budget">ميزانية الشهر (دج)</label><input id="budget" type="number" min="0" value="${budget||''}"></div>
-${budget&&sp>=budget*.8?`<div class="${sp>budget?'bad':'warn'}">${sp>budget?'فتّ الميزانية تاعك.':'قربت تكمل الميزانية.'}</div>`:''}
-</div>
-${hist.length?hist.map(h=>{const s=status(h);return `<div class="card"><div class="row"><b class="${s==='won'?'ok':s==='lost'?'bad':'warn'}">${s==='won'?'✅ ربحت':s==='lost'?'❌ خسرت':'⏳ تستنى'}</b><span class="mut">${new Date(h.at).toLocaleDateString('ar-DZ')} · ${h.stake} دج</span></div>${h.picks.map(p=>`<div>${p.done?(won(p.k,p.res)?'✅':'❌'):'⏳'} ${p.text} <span class="mut">${p.match}${p.done?` (${p.res[0]} - ${p.res[1]})`:''}</span></div>`).join('')}</div>`}).join(''):'<div class="empty">مازال ما أكدت حتى قسيمة.</div>'}`}
+${budget&&sp>=budget*.8?`<div class="${sp>budget?'bad':'warn'}">${sp>budget?'فتّ الميزانية تاعك.':'قربت تكمل الميزانية.'}</div>`:''}</div>
+${hist.length?hist.map(h=>{const s=status(h);return `<div class="card"><div class="row"><b class="${s==='won'?'ok':s==='lost'?'bad':'warn'}">${s==='won'?'✅ ربحت':s==='lost'?'❌ خسرت':'⏳ تستنى'}</b><span class="mut">${esc(new Date(h.at).toLocaleDateString('ar-DZ'))} · ${h.stake} دج</span></div>${h.picks.map(p=>`<div>${p.done?(won(p.k,p.res)?'✅':'❌'):'⏳'} ${esc(p.text)} <span class="mut">${esc(p.match)}${p.done?` (${p.res[0]} - ${p.res[1]})`:''}</span></div>`).join('')}</div>`}).join(''):'<div class="empty">مازال ما أكدت حتى قسيمة.</div>'}`}
 function render(){document.getElementById('app').innerHTML=tab==='home'?home():tab==='slip'?slipView():histView();
- document.getElementById('nav').innerHTML=[['home','الرئيسية'],['slip','القسيمة'+(slip.length?` (${slip.length})`:'')],['hist','السجل']].map(([k,n])=>`<button class="${tab===k?'on':''}" data-a="tab" data-v="${k}">${n}</button>`).join('')}
+ document.getElementById('nav').innerHTML=[['home','الرئيسية'],['slip','قسيمتي'+(slip.length?` (${slip.length})`:'')],['hist','السجل']].map(([k,n])=>`<button class="${tab===k?'on':''}" data-a="tab" data-v="${k}">${n}</button>`).join('')}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const{a,v,id,k}=b.dataset;msg='';
- if(a==='tab'){tab=v;scrollTo(0,0)}if(a==='day'){off+=+v;open=null}if(a==='lg')league=v;if(a==='open')open=open===id?null:id;
- if(a==='pick'){const m=matches(off).find(x=>x.id===id),same=slip.some(s=>s.id===id&&s.k===k);slip=slip.filter(s=>s.id!==id);
-  if(!same)slip.push({id,k,date:m.date,match:m.h+' ضد '+m.a,text:label(m,k),od:m.od[k]||null,p:m.p[k],g:grade(m,k),res:null});save('slip',slip)}
+ if(a==='tab'){tab=v;scrollTo(0,0)} if(a==='day'){off+=+v;open=null} if(a==='lg')league=v;
+ if(a==='open')open=open===id?null:id;
+ if(a==='pick'){const m=matches(off).find(x=>x.id===id);if(m&&m.pred){const same=slip.some(s=>s.id===id&&s.k===k);
+   slip=slip.filter(s=>s.id!==id);
+   if(!same)slip.push({id,k,date:m.date,match:m.h+' ضد '+m.a,text:label(m.h,m.a,k),
+     od:m.pred[k].od||null,p:m.pred[k].pc,g:m.pred[k].g,res:null});
+   save('slip',slip)}}
  if(a==='del'){slip=slip.filter(s=>s.id!==id);save('slip',slip)}
- if(a==='confirm'){slip=slip.filter(s=>{const m=DATA.find(x=>x.id===s.id);return m&&new Date(m.utc)>new Date()});const stake=Number(document.getElementById('stake').value);if(!slip.length)msg='الماتشات بداو، دير قسيمة جديدة.';else if(!(stake>0))msg='دخل مبلغ أكبر من 0.';else{hist.unshift({at:Date.now(),stake,picks:slip.map(s=>({...s,done:false}))});slip=[];save('hist',hist);save('slip',slip);save('stake',stake);tab='hist'}}
+ if(a==='confirm'){slip=slip.filter(s=>{const m=DATA.find(x=>x.id===s.id);return m&&new Date(m.utc)>new Date()});
+  const stake=Number(document.getElementById('stake').value);
+  if(!slip.length)msg='الماتشات بداو، دير قسيمة جديدة.';
+  else if(!(stake>0))msg='دخل مبلغ أكبر من 0.';
+  else{hist.unshift({at:Date.now(),stake,picks:slip.map(s=>({...s,done:false}))});slip=[];
+   save('hist',hist);save('slip',slip);save('stake',stake);tab='hist'}}
  render()});
-document.addEventListener('input',e=>{if(e.target.id==='stake'){save('stake',+e.target.value);document.getElementById('gain').textContent=gain(+e.target.value);document.getElementById('err').textContent=''}});
+document.addEventListener('input',e=>{if(e.target.id==='stake'){save('stake',+e.target.value);
+ const g=document.getElementById('gain');if(g)g.textContent=gain(+e.target.value);
+ const er=document.getElementById('err');if(er)er.textContent=''}});
 document.addEventListener('change',e=>{if(e.target.id==='budget'){budget=Math.max(0,+e.target.value||0);save('budget',budget);render()}});
 render();
-fetch('data.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>{DATA=j.matches;
- hist.forEach(h=>h.picks.forEach(p=>{const m=DATA.find(x=>x.id===p.id);if(m&&m.score){p.res=m.score;p.done=true}}));save('hist',hist);
- setTimeout(()=>{review();Object.keys(cache).forEach(k=>delete cache[k]);render()},50);
- document.getElementById('upd').textContent='آخر تحديث: '+new Date(j.updated).toLocaleString('ar-DZ');render()})
+fetch('data.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>{
+ DATA=j.matches||[];APP=j.app||null;LEARN=j.learning||null;SIM=j.simulation||null;
+ hist.forEach(h=>h.picks.forEach(p=>{const m=DATA.find(x=>x.id===p.id);
+   if(m&&m.score){p.res=m.score;p.done=true}}));
+ save('hist',hist);
+ document.getElementById('upd').textContent='آخر تحديث: '+new Date(j.updated).toLocaleString('ar-DZ');
+ render()})
 .catch(()=>{document.getElementById('upd').textContent='ما قدرتش نجيب المعلومات. عاود من بعد.'});
 </script>
