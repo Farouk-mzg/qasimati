@@ -35,7 +35,7 @@ td{padding:2px 0}
 .last{margin:4px 0 10px;background:var(--bg);border-radius:8px}
 .last td{padding:3px 6px}
 .last .sc{text-align:center;font-weight:700;white-space:nowrap}
-nav{position:fixed;inset:auto 0 0 0;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px max(16px,env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+nav{position:fixed;inset:auto 0 0 0;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:8px max(16px,env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
 .row{display:flex;justify-content:space-between;gap:8px;align-items:center}
 .sum{font-size:13px;line-height:2}
 input{background:var(--btn);border:1px solid var(--line);border-radius:8px;padding:6px;width:110px}
@@ -65,6 +65,7 @@ const iso=o=>{const d=new Date();d.setDate(d.getDate()+o);return day(d)};
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem('qs-'+k))??d}catch(e){return d}};
 const save=(k,v)=>{try{localStorage.setItem('qs-'+k,JSON.stringify(v))}catch(e){}};
 let tab='home',off=0,league='all',open=null,msg='';
+let aiImgs=[],aiOut='',aiBusy=false,aiErr='';
 let slip=load('slip',[]).filter(s=>s&&s.id),hist=load('hist',[]),budget=load('budget',0);
 function won(k,r){if(!r)return false;const[h,a]=r;return{'1':h>a,'X':h===a,'2':h<a,'1X':h>=a,'12':h!==a,'X2':h<=a,GG:h>0&&a>0}[k]}
 function label(h,a,k){return{'1':'فوز '+h,'X':'تعادل','2':'فوز '+a,'1X':'دابل شانص '+h,'12':h+' أو '+a,'X2':'دابل شانص '+a,GG:'تسجيل كلا الفريقين'}[k]}
@@ -180,8 +181,41 @@ function histView(){const w=hist.filter(h=>status(h)==='won').length,l=hist.filt
 <div class="row"><label for="budget">ميزانية الشهر (دج)</label><input id="budget" type="number" min="0" value="${budget||''}"></div>
 ${budget&&sp>=budget*.8?`<div class="${sp>budget?'bad':'warn'}">${sp>budget?'فتّ الميزانية تاعك.':'قربت تكمل الميزانية.'}</div>`:''}</div>
 ${hist.length?hist.map(h=>{const s=status(h);return `<div class="card"><div class="row"><b class="${s==='won'?'ok':s==='lost'?'bad':'warn'}">${s==='won'?'✅ ربحت':s==='lost'?'❌ خسرت':'⏳ تستنى'}</b><span class="mut">${esc(new Date(h.at).toLocaleDateString('ar-DZ'))} · ${h.stake} دج</span></div>${h.picks.map(p=>`<div>${p.done?(won(p.k,p.res)?'✅':'❌'):'⏳'} ${esc(p.text)} <span class="mut">${esc(p.match)}${p.done?` (${p.res[0]} - ${p.res[1]})`:''}</span></div>`).join('')}</div>`}).join(''):'<div class="empty">مازال ما أكدت حتى قسيمة.</div>'}`}
-function render(){document.getElementById('app').innerHTML=tab==='home'?home():tab==='slip'?slipView():histView();
- document.getElementById('nav').innerHTML=[['home','الرئيسية'],['slip','قسيمتي'+(slip.length?` (${slip.length})`:'')],['hist','السجل']].map(([k,n])=>`<button class="${tab===k?'on':''}" data-a="tab" data-v="${k}">${n}</button>`).join('')}
+
+function aiContext(){const ms=[...matches(0),...matches(1)].filter(m=>m.pred);
+ const lines=ms.map(m=>`${m.h} vs ${m.a} (${m.date} ${m.time}) `+MARKETS.map(k=>`${k}:${pc(m.pred[k].pc)}${m.pred[k].od?'@'+m.pred[k].od.toFixed(2):''}`).join(' ')+(m.best?` | app best ${m.best.k}`:'')+(m.news&&m.news.alert?' | NEWS ALERT absences':''));
+ const appPicks=APP&&APP.today&&APP.today.slips?APP.today.slips.flatMap(s=>s.picks.map(p=>`${s.name}: ${p.h} vs ${p.a} ${p.market} ${pc(p.p_cal)}`)):[];
+ return 'Fixtures with app calibrated probabilities:\n'+lines.join('\n')+'\nApp own slips today:\n'+(appPicks.join('\n')||'none')}
+function aiView(){const key=load('gemini-key','');
+ return `<h2>🤖 حلل قسيمتي بالصورة</h2><div class="card sum">
+<div class="mut">ابعث سكرينشوت قسيمتك من 1xBet، وGemini يقراها ويقارن كل اختيار بتحليل التطبيق واختياراتو، ويحكم: موافق، بحذر، ولا ضعيف، وعلاه.</div>
+<div class="row"><label for="gkey">مفتاح Gemini</label><input id="gkey" type="password" autocomplete="off" placeholder="AIza..." value="${esc(key)}" style="width:180px"></div>
+<div class="mut">المفتاح يتخزن في متصفحك برك (localStorage)، ما يطلع لحتى سيرفر من غير Google وقت التحليل.</div>
+<div class="row"><label for="ai-file">صور القسيمة</label><input id="ai-file" type="file" accept="image/*" multiple style="width:200px"></div>
+${aiImgs.length?`<div>${aiImgs.map((im,i)=>`<span style="display:inline-block;margin:4px"><img src="${im.url}" alt="صورة ${i+1}" style="max-width:110px;border-radius:8px;display:block"><button data-a="ai-del" data-v="${i}">نحي</button></span>`).join('')}</div>`:''}
+${aiErr?`<div class="bad">${esc(aiErr)}</div>`:''}
+<button class="go" data-a="ai-run" ${aiBusy?'disabled':''}>${aiBusy?'راهو يحلل...':'حلل القسيمة'}</button>
+${aiOut?`<div class="an" style="white-space:pre-line">${esc(aiOut)}</div>`:''}
+</div>`}
+async function aiRun(){const key=load('gemini-key','');
+ if(!key){aiErr='دخل مفتاح Gemini أولاً.';render();return}
+ if(!aiImgs.length){aiErr='زيد صورة القسيمة أولاً.';render();return}
+ aiBusy=true;aiErr='';aiOut='';render();
+ const prompt=`You are the analyst inside qasimati, a football slip app. The user uploaded screenshot(s) of a betting slip they built on 1xBet. Read every pick in the image(s): teams, market (1, X, 2, 1X, 12, X2, GG/BTTS, or other), and odds if visible.
+Then compare each pick with the app analysis below (calibrated probabilities per market, app best pick, app own slips today, news alerts). Judge each pick honestly: does the app agree, agree with caution, or disagree? Use the probabilities: a pick the app rates low or below its safety floor is weak even if odds look tempting; note when the user chose a safer version than the app (e.g. double chance instead of 12) or a riskier one. If a fixture in the image is not in the app data, say so and judge only from the odds shown. If you cannot read a pick clearly, say you cannot read it instead of guessing.
+Answer in Algerian Darija (Arabic script), light and direct. Structure: one line per pick starting with ✅ موافق / ⚠️ بحذر / ❌ ضعيف, then match, market, odds, app probability if known, and the reason in one sentence. End with a short overall verdict: strongest pick, weakest pick, and combined risk of the slip. Never promise profit.
+
+${aiContext()}`;
+ try{const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(key),
+  {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:prompt},...aiImgs.map(im=>({inline_data:{mime_type:im.mime,data:im.b64}}))]}]})});
+  const j=await r.json();
+  if(!r.ok)throw new Error((j.error&&j.error.message)||('HTTP '+r.status));
+  aiOut=((j.candidates||[])[0]?.content?.parts||[]).map(p=>p.text||'').join('').trim()||'Gemini ما رجع حتى تحليل. عاود بصورة أوضح.';
+ }catch(e){aiErr='ما قدرتش نحلل: '+e.message+' — تأكد من المفتاح والاتصال، وعاود.'}
+ aiBusy=false;render()}
+
+function render(){document.getElementById('app').innerHTML=tab==='home'?home():tab==='slip'?slipView():tab==='ai'?aiView():histView();
+ document.getElementById('nav').innerHTML=[['home','الرئيسية'],['slip','قسيمتي'+(slip.length?` (${slip.length})`:'')],['ai','🤖 حلل صورة'],['hist','السجل']].map(([k,n])=>`<button class="${tab===k?'on':''}" data-a="tab" data-v="${k}">${n}</button>`).join('')}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const{a,v,id,k}=b.dataset;msg='';
  if(a==='tab'){tab=v;scrollTo(0,0)} if(a==='day'){off+=+v;open=null} if(a==='lg')league=v;
  if(a==='open')open=open===id?null:id;
@@ -191,6 +225,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b
      od:m.pred[k].od||null,p:m.pred[k].pc,g:m.pred[k].g,res:null});
    save('slip',slip)}}
  if(a==='del'){slip=slip.filter(s=>s.id!==id);save('slip',slip)}
+ if(a==='ai-del'){aiImgs.splice(+v,1)}
+ if(a==='ai-run'){aiRun();return}
  if(a==='confirm'){slip=slip.filter(s=>{const m=DATA.find(x=>x.id===s.id);return m&&new Date(m.utc)>new Date()});
   const stake=Number(document.getElementById('stake').value);
   if(!slip.length)msg='الماتشات بداو، دير قسيمة جديدة.';
@@ -201,7 +237,12 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b
 document.addEventListener('input',e=>{if(e.target.id==='stake'){save('stake',+e.target.value);
  const g=document.getElementById('gain');if(g)g.textContent=gain(+e.target.value);
  const er=document.getElementById('err');if(er)er.textContent=''}});
-document.addEventListener('change',e=>{if(e.target.id==='budget'){budget=Math.max(0,+e.target.value||0);save('budget',budget);render()}});
+document.addEventListener('change',e=>{
+ if(e.target.id==='gkey'){save('gemini-key',e.target.value.trim());aiErr=''}
+ if(e.target.id==='ai-file'){[...e.target.files].forEach(f=>{const rd=new FileReader();
+   rd.onload=()=>{aiImgs.push({mime:f.type||'image/jpeg',b64:String(rd.result).split(',')[1],url:rd.result});render()};
+   rd.readAsDataURL(f)});return}
+ if(e.target.id==='budget'){budget=Math.max(0,+e.target.value||0);save('budget',budget);render()}});
 render();
 fetch('data.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>{
  DATA=j.matches||[];APP=j.app||null;LEARN=j.learning||null;SIM=j.simulation||null;
