@@ -46,6 +46,19 @@ class TestProbabilities(unittest.TestCase):
         q = model.market_probs([2.0, 3.4, 3.8])
         self.assertAlmostEqual(q["1"] + q["X"] + q["2"], 1.0, places=9)
         self.assertIsNone(model.market_probs(None))
+        self.assertNotIn("GG", q)  # بلا أودز GG ما كانش احتمال سوق
+
+    def test_gg_market_probs_and_derived_odds(self):
+        q = model.market_probs([2.0, 3.4, 3.8], [1.8, 2.0])
+        self.assertAlmostEqual(q["GG"], (1 / 1.8) / (1 / 1.8 + 1 / 2.0),
+                               places=9)
+        self.assertEqual(model.derived_odds([2.0, 3.4, 3.8], [1.8, 2.0])["GG"],
+                         1.8)
+        # GG وحدو يكفي، وغيابو يخلي fallback كيما قبل
+        self.assertEqual(set(model.market_probs(None, [1.8, 2.0])), {"GG"})
+        self.assertEqual(model.derived_odds(None, [1.8, 2.0]), {"GG": 1.8})
+        self.assertEqual(model.derived_odds([2.0, 3.4, 3.8]).get("GG"), None)
+        self.assertIsNone(model.market_probs(None, [1.8]))
 
 
 class TestRatings(unittest.TestCase):
@@ -425,6 +438,80 @@ class TestBuildData(unittest.TestCase):
         self.assertEqual(len(data["state"]["app_slips"]), 1)
         self.assertEqual(data["app"]["today"]["generated_at"], "old")
         self.assertNotIn("slips", data["app"]["today"])
+
+
+class TestBttsOdds(TestSlipRules):
+    PAYLOAD = {"bookmakers": [{"markets": [
+        {"key": "h2h", "outcomes": [{"name": "A", "price": 2.0}]},
+        {"key": "btts", "outcomes": [{"name": "Yes", "price": 1.8},
+                                     {"name": "No", "price": 2.0}]}]}]}
+
+    def test_parse_btts(self):
+        self.assertEqual(update.parse_btts(self.PAYLOAD), [1.8, 2.0])
+        self.assertIsNone(update.parse_btts({"bookmakers": []}))
+        self.assertIsNone(update.parse_btts({"bookmakers": [{"markets": [
+            {"key": "btts", "outcomes": [{"name": "Yes", "price": 1.8}]}]}]}))
+
+    def test_add_odds_returns_matched_event_ids(self):
+        m = {"id": "1", "score": None, "hf": "Arsenal", "af": "Chelsea",
+             "utc": (NOW + timedelta(hours=5)).isoformat()}
+        event = {"id": "ev1", "home_team": "Arsenal", "away_team": "Chelsea",
+                 "commence_time": m["utc"], "bookmakers": [{"markets": [
+                     {"key": "h2h", "outcomes": [
+                         {"name": "Arsenal", "price": 2.0},
+                         {"name": "Draw", "price": 3.4},
+                         {"name": "Chelsea", "price": 3.8}]}]}]}
+        self.assertEqual(update.add_odds([m], [event]), [(m, "ev1")])
+        self.assertEqual(m["od"], [2.0, 3.4, 3.8])
+
+    def test_fetch_btts_budget_window_and_carry_over(self):
+        def m(mid, hours, **kw):
+            return {"id": str(mid), "h": "A", "a": "B", "score": None,
+                    "utc": (NOW + timedelta(hours=hours)).isoformat(), **kw}
+        soon, later, far, carried = (m(1, 5), m(2, 30), m(3, 72),
+                                     m(4, 2, od_gg=[1.7, 2.1]))
+        calls = []
+
+        def getter(url):
+            calls.append(url)
+            return self.PAYLOAD
+        used = update.fetch_btts(
+            "KEY", "soccer_epl",
+            [(later, "ev2"), (far, "ev3"), (carried, "ev4"), (soon, "ev1")],
+            budget=1, now=NOW, getter=getter)
+        self.assertEqual(used, 1)                 # الميزانية صارمة
+        self.assertIn("/events/ev1/odds", calls[0])  # الأقرب أولاً
+        self.assertIn("markets=btts", calls[0])
+        self.assertEqual(soon["od_gg"], [1.8, 2.0])
+        self.assertNotIn("od_gg", later)
+        self.assertEqual(carried["od_gg"], [1.7, 2.1])  # ما تعاودش
+        # فشل طلب يحسب من الميزانية وما يطيحش الباقي
+        def boom(url):
+            raise OSError("down")
+        self.assertEqual(update.fetch_btts("KEY", "soccer_epl",
+                                           [(later, "ev2")], 8,
+                                           now=NOW, getter=boom), 1)
+        self.assertNotIn("od_gg", later)
+
+    def test_gg_real_odds_drive_kelly_and_combined(self):
+        picks = model.choose_app_slip([
+            self.cand(1, "GG", p=0.75, odds=1.8, threshold=0.58),
+            self.cand(2, "GG", p=0.72, odds=2.0, threshold=0.58)])
+        self.assertEqual(len(picks), 2)
+        self.assertGreater(picks[0]["stake"], 0)
+        result = model.choose_app_slips([
+            self.cand(1, "GG", p=0.75, odds=1.8, threshold=0.58),
+            self.cand(2, "GG", p=0.72, odds=2.0, threshold=0.58)])
+        self.assertEqual(result["slips"][0]["combined_odds"], 3.6)
+
+    def test_build_data_gg_edge_from_real_odds(self):
+        upcoming = match(900, 0, "A", "B", None, odds=[1.9, 3.4, 4.0])
+        upcoming["utc"] = (NOW + timedelta(hours=6)).isoformat()
+        upcoming["od_gg"] = [1.8, 2.0]
+        data = update.build_data(season(70) + [upcoming], {}, NOW)
+        gg = data["matches"][-1]["pred"]["GG"]
+        self.assertEqual(gg["od"], 1.8)
+        self.assertIsNotNone(gg["edge"])
 
 
 if __name__ == "__main__":

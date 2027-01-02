@@ -158,26 +158,35 @@ def probabilities(lh, la):
     return {k: v / total for k, v in p.items()}
 
 
-def market_probs(odds):
-    """احتمالات السوق من الأودز [1,X,2] بعد نحي هامش المكتب."""
-    if not odds or len(odds) != 3 or any(not o or o <= 1 for o in odds):
-        return None
-    inv = [1 / o for o in odds]
-    s = sum(inv)
-    q = {"1": inv[0] / s, "X": inv[1] / s, "2": inv[2] / s}
-    q["1X"] = q["1"] + q["X"]
-    q["12"] = q["1"] + q["2"]
-    q["X2"] = q["X"] + q["2"]
-    return q          # GG ما عندوش أودز من مصدر h2h
+def _valid_odds(odds, n):
+    return bool(odds) and len(odds) == n and all(o and o > 1 for o in odds)
 
 
-def derived_odds(odds):
-    """أودز كل سوق: 1/X/2 من المصدر، الدابل محسوب، GG بلا أودز."""
-    if not odds:
-        return {}
-    out = {"1": odds[0], "X": odds[1], "2": odds[2]}
-    for k, a, b in (("1X", "1", "X"), ("12", "1", "2"), ("X2", "X", "2")):
-        out[k] = round(1 / (1 / out[a] + 1 / out[b]), 3)
+def market_probs(odds, gg_odds=None):
+    """احتمالات السوق بعد نحي الهامش: [1,X,2] وGG من [Yes,No] إذا كاين."""
+    q = {}
+    if _valid_odds(odds, 3):
+        inv = [1 / o for o in odds]
+        s = sum(inv)
+        q = {"1": inv[0] / s, "X": inv[1] / s, "2": inv[2] / s}
+        q["1X"] = q["1"] + q["X"]
+        q["12"] = q["1"] + q["2"]
+        q["X2"] = q["X"] + q["2"]
+    if _valid_odds(gg_odds, 2):
+        inv = [1 / o for o in gg_odds]
+        q["GG"] = inv[0] / sum(inv)
+    return q or None
+
+
+def derived_odds(odds, gg_odds=None):
+    """أودز كل سوق: 1/X/2 وGG من المصدر، الدابل محسوب."""
+    out = {}
+    if _valid_odds(odds, 3):
+        out = {"1": odds[0], "X": odds[1], "2": odds[2]}
+        for k, a, b in (("1X", "1", "X"), ("12", "1", "2"), ("X2", "X", "2")):
+            out[k] = round(1 / (1 / out[a] + 1 / out[b]), 3)
+    if _valid_odds(gg_odds, 2):
+        out["GG"] = gg_odds[0]
     return out
 
 
@@ -362,7 +371,7 @@ def settle_predictions(log, matches):
             r["review"] = make_review(r)
             settled += 1
         # حركة الأودز: آخر أودز قبل الماتش يتسجل وحدو، ما يمسش الأصلي
-        od = derived_odds(m.get("od")).get(r["market"])
+        od = derived_odds(m.get("od"), m.get("od_gg")).get(r["market"])
         if od and not m.get("score"):
             r["closing_odds"] = od
     return settled
