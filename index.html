@@ -65,7 +65,7 @@ const iso=o=>{const d=new Date();d.setDate(d.getDate()+o);return day(d)};
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem('qs-'+k))??d}catch(e){return d}};
 const save=(k,v)=>{try{localStorage.setItem('qs-'+k,JSON.stringify(v))}catch(e){}};
 let tab='home',off=0,league='all',open=null,msg='';
-let aiImgs=[],aiOut='',aiBusy=false,aiErr='';
+let aiImgs=[],aiOut='',aiBusy=false,aiErr='',aiPicks=[];
 let slip=load('slip',[]).filter(s=>s&&s.id),hist=load('hist',[]),budget=load('budget',0);
 function won(k,r){if(!r)return false;const[h,a]=r;return{'1':h>a,'X':h===a,'2':h<a,'1X':h>=a,'12':h!==a,'X2':h<=a,GG:h>0&&a>0}[k]}
 function label(h,a,k){return{'1':'فوز '+h,'X':'تعادل','2':'فوز '+a,'1X':'دابل شانص '+h,'12':h+' أو '+a,'X2':'دابل شانص '+a,GG:'تسجيل كلا الفريقين'}[k]}
@@ -165,7 +165,7 @@ const spent=()=>{const n=new Date();return hist.filter(h=>{const t=new Date(h.at
 function gain(v){const t=totals();return t.noOdd||!t.hasOdd?'غير معروف':Math.round(v*t.odd)+' دج'}
 function slipView(){if(!slip.length)return `<div class="empty">${esc(msg||'قسيمتك فارغة. كليكي على اختيار في الرئيسية.')}</div>`;
  const t=totals(),weak=slip.reduce((a,b)=>b.p<a.p?b:a),risk=slip.some(s=>s.g==='bad')||t.p<.3?['bad','خطيرة']:t.p<.5?['warn','متوسطة']:['ok','سيف نسبيا'];
- return `<h2>قسيمتي (${slip.length})</h2>${slip.map(s=>`<div class="card"><div class="row"><span class="mut">${esc(s.match)}</span><button data-a="del" data-id="${esc(s.id)}" aria-label="نحي">✕</button></div><div class="row"><b>${esc(s.text)}</b><b>${s.od?s.od.toFixed(2):'بلا أودز'}</b></div><div class="${s.g}">${ICON[s.g]} · ${pc(s.p)}</div></div>`).join('')}
+ return `<h2>قسيمتي (${slip.length})</h2>${msg?`<div class="card mut">${esc(msg)}</div>`:''}${slip.map(s=>`<div class="card"><div class="row"><span class="mut">${esc(s.match)}</span><button data-a="del" data-id="${esc(s.id)}" aria-label="نحي">✕</button></div><div class="row"><b>${esc(s.text)}</b><b>${s.od?s.od.toFixed(2):'بلا أودز'}</b></div><div class="${s.g}">${ICON[s.g]} · ${pc(s.p)}</div></div>`).join('')}
 <div class="card sum"><div class="row"><span>الأودز الإجمالي</span><b>${t.hasOdd?t.odd.toFixed(2):'-'}</b></div>${t.noOdd?'<div class="mut">الأودز ما يحسبش الاختيارات بلا أودز (GG).</div>':''}
 <div class="row"><span>احتمال تربح كاملة</span><b>${pc(t.p)}</b></div><div class="${risk[0]}">التقييم: ${risk[1]}</div>${slip.length>1?`<div>أضعف اختيار: ${esc(weak.text)} (${pc(weak.p)})</div>`:''}
 <div class="row"><label for="stake">المبلغ (دج)</label><input id="stake" type="number" min="1" inputmode="numeric" value="${load('stake',100)}"></div>
@@ -180,7 +180,7 @@ function histView(){const w=hist.filter(h=>status(h)==='won').length,l=hist.filt
 <div class="row"><span>لعبت هذا الشهر</span><b>${sp} دج</b></div>
 <div class="row"><label for="budget">ميزانية الشهر (دج)</label><input id="budget" type="number" min="0" value="${budget||''}"></div>
 ${budget&&sp>=budget*.8?`<div class="${sp>budget?'bad':'warn'}">${sp>budget?'فتّ الميزانية تاعك.':'قربت تكمل الميزانية.'}</div>`:''}</div>
-${hist.length?hist.map(h=>{const s=status(h);return `<div class="card"><div class="row"><b class="${s==='won'?'ok':s==='lost'?'bad':'warn'}">${s==='won'?'✅ ربحت':s==='lost'?'❌ خسرت':'⏳ تستنى'}</b><span class="mut">${esc(new Date(h.at).toLocaleDateString('ar-DZ'))} · ${h.stake} دج</span></div>${h.picks.map(p=>`<div>${p.done?(won(p.k,p.res)?'✅':'❌'):'⏳'} ${esc(p.text)} <span class="mut">${esc(p.match)}${p.done?` (${p.res[0]} - ${p.res[1]})`:''}</span></div>`).join('')}</div>`}).join(''):'<div class="empty">مازال ما أكدت حتى قسيمة.</div>'}`}
+${hist.length?hist.map((h,i)=>{const s=status(h);return `<div class="card"><div class="row"><b class="${s==='won'?'ok':s==='lost'?'bad':'warn'}">${s==='won'?'✅ ربحت':s==='lost'?'❌ خسرت':'⏳ تستنى'}</b><span class="mut">${esc(new Date(h.at).toLocaleDateString('ar-DZ'))} · ${h.stake} دج</span><button data-a="hist-del" data-v="${i}" aria-label="احذف القسيمة">🗑 احذف</button></div>${h.picks.map(p=>`<div>${p.done?(won(p.k,p.res)?'✅':'❌'):'⏳'} ${esc(p.text)} <span class="mut">${esc(p.match)}${p.done?` (${p.res[0]} - ${p.res[1]})`:''}</span></div>`).join('')}</div>`}).join(''):'<div class="empty">مازال ما أكدت حتى قسيمة.</div>'}`}
 
 function aiContext(){const ms=[...matches(0),...matches(1)].filter(m=>m.pred);
  const lines=ms.map(m=>`${m.h} vs ${m.a} (${m.date} ${m.time}) `+MARKETS.map(k=>`${k}:${pc(m.pred[k].pc)}${m.pred[k].od?'@'+m.pred[k].od.toFixed(2):''}`).join(' ')+(m.best?` | app best ${m.best.k}`:'')+(m.news&&m.news.alert?' | NEWS ALERT absences':''));
@@ -196,21 +196,44 @@ ${aiImgs.length?`<div>${aiImgs.map((im,i)=>`<span style="display:inline-block;ma
 ${aiErr?`<div class="bad">${esc(aiErr)}</div>`:''}
 <button class="go" data-a="ai-run" ${aiBusy?'disabled':''}>${aiBusy?'راهو يحلل...':'حلل القسيمة'}</button>
 ${aiOut?`<div class="an" style="white-space:pre-line">${esc(aiOut)}</div>`:''}
+${aiPicks.length?`<button class="go" data-a="ai-add">ديرها قسيمة عندي (${aiPicks.length} اختيار)</button><div class="mut">يدخل الاختيارات اللي قراهم من الصورة لقسيمتك في الموقع، ومن بعد تأكدها انت بالمبلغ.</div>`:''}
 </div>`}
+
+function aiAdd(){const norm=x=>String(x||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ const pool=[...matches(0),...matches(1)];
+ let added=0,missed=[];
+ for(const p of aiPicks){const m=pool.find(x=>norm(x.h)===norm(p.h)&&norm(x.a)===norm(p.a))
+   ||pool.find(x=>norm(p.h).includes(norm(x.h))||norm(x.h).includes(norm(p.h)));
+  if(!m||!m.pred||m.past){missed.push(p.h+' ضد '+p.a);continue}
+  slip=slip.filter(s=>s.id!==m.id);
+  slip.push({id:m.id,k:p.market,date:m.date,match:m.h+' ضد '+m.a,text:label(m.h,m.a,p.market),
+   od:(p.odds&&p.odds>1)?+p.odds:(m.pred[p.market].od||null),p:m.pred[p.market].pc,g:m.pred[p.market].g,res:null});
+  added++}
+ save('slip',slip);
+ msg=added?`دخلت ${added} اختيار من الصورة لقسيمتك.${missed.length?' ما لقيتش في بيانات اليوم: '+missed.join('، ')+'.':''}`:'ما لقيت حتى اختيار من الصورة في ماتشات اليوم وغدوة.';
+ tab='slip';render()}
 async function aiRun(){const key=load('gemini-key','');
  if(!key){aiErr='دخل مفتاح Gemini أولاً.';render();return}
  if(!aiImgs.length){aiErr='زيد صورة القسيمة أولاً.';render();return}
- aiBusy=true;aiErr='';aiOut='';render();
+ aiBusy=true;aiErr='';aiOut='';aiPicks=[];render();
  const prompt=`You are the analyst inside qasimati, a football slip app. The user uploaded screenshot(s) of a betting slip they built on 1xBet. Read every pick in the image(s): teams, market (1, X, 2, 1X, 12, X2, GG/BTTS, or other), and odds if visible.
 Then compare each pick with the app analysis below (calibrated probabilities per market, app best pick, app own slips today, news alerts). Judge each pick honestly: does the app agree, agree with caution, or disagree? Use the probabilities: a pick the app rates low or below its safety floor is weak even if odds look tempting; note when the user chose a safer version than the app (e.g. double chance instead of 12) or a riskier one. If a fixture in the image is not in the app data, say so and judge only from the odds shown. If you cannot read a pick clearly, say you cannot read it instead of guessing.
 Answer in Algerian Darija (Arabic script), light and direct. Structure: one line per pick starting with ✅ موافق / ⚠️ بحذر / ❌ ضعيف, then match, market, odds, app probability if known, and the reason in one sentence. End with a short overall verdict: strongest pick, weakest pick, and combined risk of the slip. Never promise profit.
+After the analysis, output a final fenced json block with every pick you read, exactly: \`\`\`json
+[{"h":"home team as in app data","a":"away team as in app data","market":"1|X|2|1X|12|X2|GG","odds":1.25}]
+\`\`\`
+Use the app data team names when the fixture is in the app data; odds null if not visible; skip picks whose market is not one of those seven.
 
 ${aiContext()}`;
  try{const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key='+encodeURIComponent(key),
   {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:prompt},...aiImgs.map(im=>({inline_data:{mime_type:im.mime,data:im.b64}}))]}]})});
   const j=await r.json();
   if(!r.ok)throw new Error((j.error&&j.error.message)||('HTTP '+r.status));
-  aiOut=((j.candidates||[])[0]?.content?.parts||[]).map(p=>p.text||'').join('').trim()||'Gemini ما رجع حتى تحليل. عاود بصورة أوضح.';
+  let txt=((j.candidates||[])[0]?.content?.parts||[]).map(p=>p.text||'').join('').trim();
+  aiPicks=[];const jm=txt.match(/```json\s*([\s\S]*?)```/);
+  if(jm){try{aiPicks=JSON.parse(jm[1]).filter(p=>p&&p.h&&p.a&&MARKETS.includes(p.market))}catch(e){aiPicks=[]}
+   txt=txt.replace(jm[0],'').trim()}
+  aiOut=txt||'Gemini ما رجع حتى تحليل. عاود بصورة أوضح.';
  }catch(e){aiErr='ما قدرتش نحلل: '+e.message+' — تأكد من المفتاح والاتصال، وعاود.'}
  aiBusy=false;render()}
 
@@ -227,6 +250,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b
  if(a==='del'){slip=slip.filter(s=>s.id!==id);save('slip',slip)}
  if(a==='ai-del'){aiImgs.splice(+v,1)}
  if(a==='ai-run'){aiRun();return}
+ if(a==='ai-add'){aiAdd();return}
+ if(a==='hist-del'){if(confirm('تحذف هذي القسيمة من السجل؟')){hist.splice(+v,1);save('hist',hist)}}
  if(a==='confirm'){slip=slip.filter(s=>{const m=DATA.find(x=>x.id===s.id);return m&&new Date(m.utc)>new Date()});
   const stake=Number(document.getElementById('stake').value);
   if(!slip.length)msg='الماتشات بداو، دير قسيمة جديدة.';
