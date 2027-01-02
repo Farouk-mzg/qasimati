@@ -180,7 +180,7 @@ function histView(){const w=hist.filter(h=>status(h)==='won').length,l=hist.filt
 <div class="row"><span>لعبت هذا الشهر</span><b>${sp} دج</b></div>
 <div class="row"><label for="budget">ميزانية الشهر (دج)</label><input id="budget" type="number" min="0" value="${budget||''}"></div>
 ${budget&&sp>=budget*.8?`<div class="${sp>budget?'bad':'warn'}">${sp>budget?'فتّ الميزانية تاعك.':'قربت تكمل الميزانية.'}</div>`:''}</div>
-${hist.length?hist.map(h=>{const s=status(h);return `<div class="card"><div class="row"><b class="${s==='won'?'ok':s==='lost'?'bad':'warn'}">${s==='won'?'✅ ربحت':s==='lost'?'❌ خسرت':'⏳ تستنى'}</b><span class="mut">${esc(new Date(h.at).toLocaleDateString('ar-DZ'))} · ${h.stake} دج</span></div>${h.picks.map(p=>`<div>${p.done?(won(p.k,p.res)?'✅':'❌'):'⏳'} ${esc(p.text)} <span class="mut">${esc(p.match)}${p.done?` (${p.res[0]} - ${p.res[1]})`:''}</span></div>`).join('')}</div>`}).join(''):'<div class="empty">مازال ما أكدت حتى قسيمة.</div>'}`}
+${hist.length?hist.map((h,i)=>{const s=status(h);return `<div class="card"><div class="row"><b class="${s==='won'?'ok':s==='lost'?'bad':'warn'}">${s==='won'?'✅ ربحت':s==='lost'?'❌ خسرت':'⏳ تستنى'}</b><span class="mut">${esc(new Date(h.at).toLocaleDateString('ar-DZ'))} · ${h.stake} دج</span><button data-a="hist-del" data-v="${i}" aria-label="احذف القسيمة">🗑 احذف</button></div>${h.picks.map(p=>`<div>${p.done?(won(p.k,p.res)?'✅':'❌'):'⏳'} ${esc(p.text)} <span class="mut">${esc(p.match)}${p.done?` (${p.res[0]} - ${p.res[1]})`:''}</span></div>`).join('')}</div>`}).join(''):'<div class="empty">مازال ما أكدت حتى قسيمة.</div>'}`}
 
 function aiContext(){const ms=[...matches(0),...matches(1)].filter(m=>m.pred);
  const lines=ms.map(m=>`${m.h} vs ${m.a} (${m.date} ${m.time}) `+MARKETS.map(k=>`${k}:${pc(m.pred[k].pc)}${m.pred[k].od?'@'+m.pred[k].od.toFixed(2):''}`).join(' ')+(m.best?` | app best ${m.best.k}`:'')+(m.news&&m.news.alert?' | NEWS ALERT absences':''));
@@ -251,6 +251,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b
  if(a==='ai-del'){aiImgs.splice(+v,1)}
  if(a==='ai-run'){aiRun();return}
  if(a==='ai-add'){aiAdd();return}
+ if(a==='hist-del'){if(confirm('تحذف هذي القسيمة من السجل؟')){hist.splice(+v,1);save('hist',hist)}}
  if(a==='confirm'){slip=slip.filter(s=>{const m=DATA.find(x=>x.id===s.id);return m&&new Date(m.utc)>new Date()});
   const stake=Number(document.getElementById('stake').value);
   if(!slip.length)msg='الماتشات بداو، دير قسيمة جديدة.';
