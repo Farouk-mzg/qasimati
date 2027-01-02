@@ -166,7 +166,7 @@ function gain(v){const t=totals();return t.noOdd||!t.hasOdd?'غير معروف':
 function slipView(){if(!slip.length)return `<div class="empty">${esc(msg||'قسيمتك فارغة. كليكي على اختيار في الرئيسية.')}</div>`;
  const t=totals(),weak=slip.reduce((a,b)=>b.p<a.p?b:a),risk=slip.some(s=>s.g==='bad')||t.p<.3?['bad','خطيرة']:t.p<.5?['warn','متوسطة']:['ok','سيف نسبيا'];
  return `<h2>قسيمتي (${slip.length})</h2>${msg?`<div class="card mut">${esc(msg)}</div>`:''}${slip.map(s=>`<div class="card"><div class="row"><span class="mut">${esc(s.match)}</span><button data-a="del" data-id="${esc(s.id)}" aria-label="نحي">✕</button></div><div class="row"><b>${esc(s.text)}</b><b>${s.od?s.od.toFixed(2):'بلا أودز'}</b></div><div class="${s.g}">${ICON[s.g]} · ${pc(s.p)}</div></div>`).join('')}
-<div class="card sum"><div class="row"><span>الأودز الإجمالي</span><b>${t.hasOdd?t.odd.toFixed(2):'-'}</b></div>${t.noOdd?'<div class="mut">الأودز ما يحسبش الاختيارات بلا أودز (GG).</div>':''}
+<div class="card sum"><div class="row"><span>الأودز الإجمالي</span><b>${t.hasOdd?t.odd.toFixed(2):'-'}</b></div>${t.noOdd?'<div class="mut">الأودز ما يحسبش الاختيارات بلا أودز.</div>':''}
 <div class="row"><span>احتمال تربح كاملة</span><b>${pc(t.p)}</b></div><div class="${risk[0]}">التقييم: ${risk[1]}</div>${slip.length>1?`<div>أضعف اختيار: ${esc(weak.text)} (${pc(weak.p)})</div>`:''}
 <div class="row"><label for="stake">المبلغ (دج)</label><input id="stake" type="number" min="1" inputmode="numeric" value="${load('stake',100)}"></div>
 <div class="row"><span>الربح الممكن</span><b id="gain">${gain(load('stake',100))}</b></div><div id="err" class="bad" aria-live="polite">${esc(msg)}</div>
